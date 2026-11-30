@@ -1,0 +1,158 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия релиза (например, v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
+
+jobs:
+  validate:
+    name: Валидация
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - run: npm install -g @fission-ai/openspec
+
+      - name: Валидация спецификаций
+        run: openspec validate --all --strict
+
+  android:
+    name: Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Кэш Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-android-release-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml') }}
+          restore-keys: |
+            gradle-android-release-
+
+      - name: Сборка release APK
+        run: ./gradlew :androidApp:assembleRelease
+
+      - name: Проверка версии
+        run: |
+          VERSION="${{ github.event.inputs.version || github.ref_name }}"
+          echo "Релиз: $VERSION"
+          ls -la androidApp/build/outputs/apk/release/
+
+      - name: Публикация APK
+        uses: softprops/action-gh-release@v2
+        with:
+          files: androidApp/build/outputs/apk/release/*.apk
+          body: |
+            ## ZAE ${{ github.event.inputs.version || github.ref_name }}
+
+            Android TV (minSdk 28, targetSdk 37).
+
+            Установка: скачайте APK и установите его на устройство.
+            На Android TV включите «Установка неизвестных приложений».
+
+            > Файл .ovpn хранится на устройстве в незашифрованном виде.
+            > Ознакомьтесь с моделью угроз: docs/threat-model.md
+          draft: true
+
+  macos:
+    name: macOS DMG
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: CMake
+        run: brew install cmake ninja
+
+      - name: Сборка нативного слоя
+        working-directory: native
+        run: |
+          cmake --preset macos-arm64
+          cmake --build --preset macos-arm64
+
+      - name: Нативный smoke-тест
+        working-directory: native
+        run: ctest --test-dir build/macos-arm64 --output-on-failure
+
+      - name: Сборка DMG
+        run: ./gradlew :desktopApp:packageDistributionForCurrentOS
+
+      - name: Публикация DMG
+        uses: softprops/action-gh-release@v2
+        with:
+          files: desktopApp/build/compose/binaries/main/dmg/*.dmg
+          body: |
+            ## ZAE ${{ github.event.inputs.version || github.ref_name }}
+
+            macOS 13+ (Apple Silicon).
+
+            > Приложение не подписано и не нотарифицировано.
+            > Установка: перетащите ZAE.app в «Программы».
+            > Для туннелей macOS потребуется установка привилегированного помощника:
+            > sudo native/scripts/install-helper.sh
+          draft: true
+
+  sources:
+    name: Исходники OpenVPN 3 Core (MPL-2.0)
+    runs-on: ubuntu-latest
+    needs: [validate]
+    steps:
+      - name: Скачивание исходников ядра
+        run: |
+          set -euo pipefail
+          VERSION="${{ github.event.inputs.version || github.ref_name }}"
+          mkdir -p openvpn3-core-sources
+          git -C openvpn3 submodule archive --prefix=openvpn3-core-sources \
+              openvpn3 > openvpn3-core-sources/openvpn3.tar.gz
+          tar -tzf openvpn3-core-sources/openvpn3.tar.gz | head
+          ls -lh openvpn3-core-sources/openvpn3.tar.gz
+
+      - name: Публикация исходников
+        uses: softprops/action-gh-release@v2
+        with:
+          files: openvpn3-core-sources/openvpn3.tar.gz
+          body: |
+            Исходники OpenVPN 3 Core, включённые в ZAE.
+
+            Лицензия: MPL-2.0 OR AGPL-3.0-only WITH openvpn3-openssl-exception.
+            Проект ZAE распространяется под MPL-2.0 — исходники ядра публикуются
+            в соответствии с требованиями MPL-2.0 (раздел 3.2).
+
+            Версия ядра: release/3.11.8 (commit 4f3bdef73245d4ee9e8216c5d65baccc9568f6ef)
+          draft: true

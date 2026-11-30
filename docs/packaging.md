@@ -1,0 +1,285 @@
+# Дистрибуция и выпуск ZAE
+
+Документ описывает, как собираются и распространяются артефакты проекта:
+Android APK для ручной установки, macOS DMG, требования к версиям, подписи и
+нотаризации, а также обязательное распространение исходников ядра OpenVPN 3
+Core по лицензии MPL-2.0.
+
+Связанные документы: [`build.md`](build.md), [`testing.md`](testing.md),
+[`../NOTICE`](../NOTICE).
+
+---
+
+## 1. Канал распространения
+
+**Единственный разрешённый канал публикации — GitHub Releases** репозитория
+`YokiToki/zae`. Публикация в Google Play и Mac App Store на текущем этапе не
+предусмотрена; автоматическое обновление приложения и helper'а в объём v1 не
+входит.
+
+Причины: приложение устанавливает привилегированный помощник macOS, а сборка
+для Android TV предназначена для ручной установки (sideload) на ограниченном
+круге устройств. Решение о выходе в магазины может быть принято позже отдельным
+изменением.
+
+---
+
+## 2. Версионирование
+
+Используется semver с номером сборки.
+
+| Артефакт | Поле | Текущее значение | Где задано |
+|---|---|---|---|
+| Android | `versionCode` | 1 | `androidApp/build.gradle.kts` → `defaultConfig` |
+| Android | `versionName` | 0.1.0 | `androidApp/build.gradle.kts` → `defaultConfig` |
+| Проект | `version` | 0.1.0 | корневой `build.gradle.kts` (`allprojects`) |
+| macOS | `packageVersion` | 0.1.0 | `desktopApp/build.gradle.kts` → `compose.desktop.application` |
+
+Правила:
+
+* `versionCode` (Android) — целое число, увеличивается на 1 при каждом
+  публичном релизе; используется для обновления по `adb install -r`.
+* `versionName` — semver без префикса `v`: `MAJOR.MINOR.PATCH`.
+* Тег релиза в GitHub совпадает с `versionName` с префиксом `v`
+  (например, `v0.1.0`).
+* Перед релизом значения во всех перечисленных местах должны быть
+  согласованы. На текущем этапе `version` в корневом `build.gradle.kts`,
+  `versionName` в `androidApp` и `packageVersion` в `desktopApp` совпадают
+  (`0.1.0`); при изменении версии их нужно править одновременно.
+
+---
+
+## 3. Android: APK для ручной установки
+
+### 3.1. Сборка
+
+```bash
+./gradlew :androidApp:assembleDebug      # APK для тестирования
+./gradlew :androidApp:assembleRelease    # релизный APK (сейчас неподписанный — см. §3.3)
+```
+
+Результат: `androidApp/build/outputs/apk/{debug,release}/`
+(`androidApp-debug.apk`, `androidApp-release-unsigned.apk`).
+
+### 3.2. Требования к устройствам
+
+* `minSdk` 28 (Android 9), `targetSdk` 37, `compileSdk` 37.
+* Android TV (leanback), `applicationId` и `namespace` — `io.github.yokitoki.zae.tv`.
+* Наличие `.so` для нужных ABI: сборка `libzae.so` выполняется нативным
+  слоем (`android-arm64-v8a`, `android-armeabi-v7a`, `android-x86_64`).
+  Подключение `externalNativeBuild` к `androidApp` пока не настроено, поэтому
+  собранные `.so` в APK не попадают.
+* Требуется согласованность ABI: APK для arm64-v8a и armeabi-v7a на
+  устройствах Android TV.
+
+### 3.3. Подпись
+
+Релизный APK подписывается отдельным ключом, **не** debug-ключом:
+
+* ключ релиза хранится вне репозитория; в репозитории — только публичная
+  часть (отпечаток сертификата) и инструкция по выпуску ключа;
+* конфигурация подписи задаётся через `~/.gradle/gradle.properties`
+  (пути к keystore и пароли) либо через переменные окружения, чтобы секреты
+  не попадали в репозиторий;
+* на текущем этапе блока `signingConfigs` в `androidApp/build.gradle.kts` ещё
+  нет, поэтому `assembleRelease` даёт неподписанный APK
+  (`androidApp-release-unsigned.apk`); добавление подписи — отдельная задача
+  перед первым публичным релизом;
+* проверка подписи: `apksigner verify --verbose --print-certs <apk>`;
+* проверка выравнивания (16 КБ страница памяти, Android 15+):
+  `zipalign -c -P 16 4 <apk>`;
+* проверка выравнивания ELF-секций нативной библиотеки — отдельная стадия CI.
+
+Установка на устройство:
+
+```bash
+adb install -r zae-<version>-android.apk
+```
+
+Обновление по той же команде сохраняет данные приложения, так как подпись
+совпадает.
+
+### 3.4. Ограничения
+
+* Публикация в Google Play не выполняется; APK распространяется через
+  GitHub Releases и устанавливается вручную.
+* На устройствах Android TV включение установки из неизвестных источников
+  выполняется пользователем.
+* Разрешение `BIND_VPN_SERVICE` выдаётся системой только после явного
+  подтверждения пользователя в системном диалоге — приложение не может его
+  получить молча.
+
+---
+
+## 4. macOS: DMG
+
+### 4.1. Сборка
+
+Конфигурация `nativeDistributions` в `desktopApp/build.gradle.kts`:
+
+```kotlin
+compose.desktop {
+    application {
+        mainClass = "io.github.yokitoki.zae.desktop.MainKt"
+        nativeDistributions {
+            targetFormats(TargetFormat.Dmg)
+            packageName = "ZAE"
+            packageVersion = "0.1.0"
+            description = "ZAE — OpenVPN client"
+            vendor = "YokiToki"
+        }
+    }
+}
+```
+
+Команды:
+
+```bash
+./gradlew :desktopApp:packageDistributionForCurrentOS   # текущая ОС
+./gradlew :desktopApp:packageDmg                        # только DMG
+```
+
+Результат: `desktopApp/build/compose/binaries/main/dmg/ZAE-<version>.dmg`.
+
+### 4.2. Требования
+
+* macOS 13+ на Apple Silicon (архитектура `arm64`,
+  `CMAKE_OSX_DEPLOYMENT_TARGET=13.0`).
+* Нативный слой `zae-helper` собирается отдельно (`cmake --preset macos-arm64`)
+  и устанавливается в `/Library/PrivilegedHelperTools` — см.
+  [`build.md`](build.md), раздел 6.
+* Пользователь подтверждает установку помощника с правами администратора.
+
+### 4.3. Подпись и нотаризация
+
+До M6 DMG распространяется **без подписи и нотаризации**, с явным
+предупреждением в описании релиза: macOS покажет предупреждение о
+непроверенном разработчике, а Gatekeeper может потребовать ручного
+разрешения.
+
+Целевой процесс (отдельный этап после M6):
+
+1. **Сертификат Developer ID Application** — подписывается `.app` внутри
+   DMG; для нотаризации дополнительно нужен `Developer ID Installer` для
+   подписи самого `.pkg`/DMG.
+2. **Подпись**:
+   ```bash
+   codesign --force --deep --options runtime \
+       --sign "Developer ID Application: <Team Name> (<TEAMID>)" \
+       "ZAE.app"
+   codesign --verify --deep --strict --verbose=2 "ZAE.app"
+   ```
+3. **Нотаризация** — загрузка контейнера и ожидание результата:
+   ```bash
+   xcrun notarytool submit "ZAE-<version>.dmg" \
+       --keychain-profile "zae-notary" --wait
+   xcrun stapler staple "ZAE-<version>.dmg"
+   ```
+4. **Проверка**: `spctl --assess --type execute --verbose=4 "ZAE.app"`.
+
+Требования к аккаунту разработчика и сертификатам — вне репозитория; секреты
+не коммитятся.
+
+### 4.4. Установка помощника
+
+Приложение не может установить помощник самостоятельно без подтверждения
+пользователя. Установка выполняется скриптом
+`native/scripts/install-helper.sh` либо вручную по инструкции в
+[`build.md`](build.md). Пользователю показывается запрос административных прав
+стандартным механизмом macOS (`osascript` с `with administrator privileges`).
+
+---
+
+## 5. Исходники OpenVPN 3 Core (MPL-2.0)
+
+Распространение ядра под лицензией MPL-2.0 накладывает обязательства, которые
+выполняются следующим образом:
+
+1. **Исходники доступны получателю.** Ядро публикуется в репозитории проекта
+   как git-подмодуль `native/openvpn3` (ветка `released`, тег `release/3.11.8`,
+   коммит `4f3bdef73245d4ee9e8216c5d65baccc9568f6ef`).
+2. **Исходники включаются в релиз.** В каждый релиз добавляется архив
+   исходников ядра (`openvpn3-release-3.11.8.tar.gz`) вместе с копией
+   `LICENSE` ядра (MPL-2.0), каталогом `LICENSES` и текстом исключения
+   OpenSSL. Альтернативно — ссылка на тег подмодуля в репозитории с
+   указанием коммита.
+3. **Уведомление.** Каждый релиз содержит `NOTICE` с указанием лицензии
+   ядра, выбора MPL-2.0 и обязанности предоставления исходников.
+4. **Модификации публикуются.** Если в исходники ядра внесены изменения, они
+   публикуются одновременно с модифицированной бинарной формой, под MPL-2.0,
+   с описанием правок.
+5. **Лицензия ядра не ухудшается.** Код ядра распространяется по MPL-2.0;
+   согласно §3.3 MPL-2.0 получатель вправе дополнительно распространять
+   Covered Software ядра на условиях Secondary License (более строгой
+   copyleft-лицензии) — файлы ядра не содержат уведомления
+   «Incompatible With Secondary Licenses».
+
+---
+
+## 6. Структура релизных артефактов
+
+Релиз с тегом `v<version>` содержит:
+
+| Артефакт | Имя | Описание |
+|---|---|---|
+| Android APK | `zae-<version>-android.apk` | релизный APK для sideload (после настройки подписи) |
+| macOS DMG | `ZAE-<version>.dmg` | подписанный (после M6) образ приложения |
+| Исходники ядра | `openvpn3-release-3.11.8.tar.gz` | исходники OpenVPN 3 Core (MPL-2.0) |
+| Лицензии | `LICENSE`, `NOTICE` | лицензия проекта и уведомления |
+| Контрольные суммы | `SHA256SUMS` | суммы всех артефактов релиза |
+| Заметки | в описании релиза | изменения, известные ограничения, инструкции по установке и обновлению, процедура отката |
+
+Текущий workflow `.github/workflows/release.yml` публикует артефакты под
+именами, которые формируют AGP и `git submodule archive`: `*.apk` из
+`androidApp/build/outputs/apk/release/`, `*.dmg` из
+`desktopApp/build/compose/binaries/main/dmg/` и `openvpn3.tar.gz` с исходниками
+ядра. Приведённые выше целевые имена используются начиная с первого
+публичного релиза.
+
+Дополнительно в описании релиза указываются: требования к системам (macOS 13+
+на Apple Silicon, Android minSdk 28), список известных проблем и процедура
+отката (для macOS — снятие LaunchDaemon и удаление помощника; для Android —
+удаление APK и сброс VPN-конфигурации в системных настройках).
+
+---
+
+## 7. Проверки перед публикацией
+
+Релиз публикуется только при выполнении всех пунктов:
+
+* `openspec validate --all --strict` — без ошибок;
+* `./gradlew build` — код 0;
+* `./gradlew :androidApp:assembleRelease` — APK собран; подпись релиза
+  настроена (сейчас `signingConfigs` в `androidApp/build.gradle.kts` нет,
+  сборка неподписанная);
+* `./gradlew :desktopApp:packageDmg` — DMG собран;
+* `ctest --test-dir native/build/macos-arm64 --output-on-failure` и
+  `./native/build/macos-arm64/core/zae_smoke_test` — все проверки пройдены;
+* E2E-набор на реальном OpenVPN-сервере — пройден;
+* выравнивание 16 КБ (`zipalign -c -P 16 4`) — пройдено;
+* версии согласованы между `versionCode`, `versionName`, `version` и
+  `packageVersion`, тег совпадает с `versionName`;
+* `SHA256SUMS` сформирован и проверен;
+* в релиз включены исходники ядра и файлы `LICENSE` / `NOTICE`.
+
+---
+
+## 8. Матрица поддержки
+
+| Платформа | ОС | Архитектура | Минимальная версия | Канал |
+|---|---|---|---|---|
+| Android TV | Android 9+ | arm64-v8a, armeabi-v7a | `minSdk` 28 (API 28) | APK, sideload |
+| Android (эмулятор) | Android 9+ | x86_64 | `minSdk` 28 | APK, sideload |
+| macOS | macOS 13+ | arm64 (Apple Silicon) | 13.0 | DMG |
+
+Известные ограничения текущего этапа:
+
+* на macOS допускается не более одного full-tunnel; остальные туннели —
+  split-tunnel;
+* DNS-серверы применяются системно только для основного соединения;
+* split-DNS и IPv6 в split-tunnel — вне объёма v1;
+* автоматическое обновление приложения и helper'а не реализовано;
+* файлы `.ovpn` хранятся без шифрования (осознанное решение, см.
+  [`threat-model.md`](threat-model.md));
+* на Android система разрешает только один системный VPN — параллельные
+  туннели невозможны.

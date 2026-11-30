@@ -1,0 +1,46 @@
+# EditorConfig — https://editorconfig.org
+# Единые правила форматирования для всех участников проекта zae.
+
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.md]
+indent_size = 2
+trim_trailing_whitespace = false
+
+[*.{yml,yaml}]
+indent_size = 2
+
+[*.sh]
+indent_size = 2
+
+[CMakeLists.txt]
+indent_size = 4
+
+[*.{cmake,cmake.in}]
+indent_size = 4
+
+[*.{kt,kts}]
+indent_size = 4
+
+[*.{java,cpp,hpp,h,c,cc}]
+indent_size = 4
+
+[*.{json,jsonc}]
+indent_size = 2
+
+[*.{xml,toml,properties}]
+indent_size = 4
+
+[*.{gradle,gradle.kts}]
+indent_size = 4
+
+[Makefile]
+indent_style = tab
