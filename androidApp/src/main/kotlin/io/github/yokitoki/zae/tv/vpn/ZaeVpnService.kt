@@ -82,6 +82,18 @@ class ZaeVpnService : VpnService() {
     /** Было ли соединение установлено хотя бы раз. */
     private var hasConnected = false
 
+    /** Последнее значение счётчика байтов, доставленных сервером. */
+    private var lastReceivedBytes = -1L
+
+    /** Последнее значение счётчика байтов, отправленных серверу. */
+    private var lastSentBytes = -1L
+
+    /** Момент последнего ответа от сервера. */
+    private var lastReceivedAt = 0L
+
+    /** Момент последней отправки трафика в сервер. */
+    private var lastSentAt = 0L
+
     /** Дескриптор интерфейса-заглушки kill switch. */
     private var killSwitchDescriptor: ParcelFileDescriptor? = null
 
@@ -161,6 +173,13 @@ class ZaeVpnService : VpnService() {
      * сессии иначе не видно ни в интерфейсе, ни в системном журнале.
      */
     private fun startSessionLog(sessionId: String) {
+        // Счётчики новой сессии начинаются с нуля: иначе сторожевой таймер
+        // сравнивал бы значения прошлой сессии с текущими.
+        lastReceivedBytes = -1L
+        lastSentBytes = -1L
+        lastReceivedAt = SystemClock.elapsedRealtime()
+        lastSentAt = lastReceivedAt
+
         logThread?.interrupt()
         val thread = Thread {
             var lastState = -1
@@ -183,6 +202,7 @@ class ZaeVpnService : VpnService() {
                             "Счётчики: в=${stats[0]} out=${stats[1]} " +
                                 "пакетов=${stats[2]}/${stats[3]} время=${stats[4]}с"
                         )
+                        checkTunnelAlive(stats[0], stats[1], lastState == STATE_CONNECTED)
                     }
                     val dropped = ZaeNative.droppedEvents(sessionId)
                     if (dropped > 0) {
@@ -198,6 +218,49 @@ class ZaeVpnService : VpnService() {
         thread.isDaemon = true
         thread.start()
         logThread = thread
+    }
+
+    /**
+     * Проверяет, что туннель действительно передаёт трафик.
+     *
+     * Ядро OpenVPN 3 в пользовательском режиме не следит за простоями:
+     * директива `ping-restart` из push-опций сервера работает только для
+     * DCO. Если сервер пропал, UDP не сообщает об обрыве, и ядро может
+     * молча считать соединение живым: трафик уходит в туннель и пропадает
+     * там, а переподключение не начинается.
+     *
+     * Признак умершего туннеля: трафик из устройства продолжает уходить, а
+     * ответа нет. Простой туннель без трафика таким признаком не является:
+     * в этом случае и исходящего трафика нет.
+     *
+     * @param bytesIn байты, доставленные сервером в устройство.
+     * @param bytesOut байты, отправленные устройством в сервер.
+     * @param connected установлено ли соединение.
+     */
+    private fun checkTunnelAlive(bytesIn: Long, bytesOut: Long, connected: Boolean) {
+        val now = SystemClock.elapsedRealtime()
+
+        if (bytesIn != lastReceivedBytes) {
+            lastReceivedBytes = bytesIn
+            lastReceivedAt = now
+        }
+        if (bytesOut != lastSentBytes) {
+            lastSentBytes = bytesOut
+            lastSentAt = now
+        }
+
+        if (!connected) {
+            return
+        }
+
+        val silence = now - lastReceivedAt
+        val trafficFlows = now - lastSentAt < SILENCE_WINDOW_MILLIS
+
+        if (trafficFlows && silence > SILENCE_WINDOW_MILLIS) {
+            Log.w(TAG, "Ответ от сервера не приходит ${silence} мс при исходящем трафике")
+            lastReceivedAt = now
+            onConnectionLost("нет ответа от сервера")
+        }
     }
 
     /**
@@ -840,6 +903,14 @@ class ZaeVpnService : VpnService() {
          * ожидании ввода бесконечно.
          */
         private const val MAX_AUTH_ATTEMPTS = 3
+
+        /**
+         * Окно тишины, за пределами которого туннель считается умершим.
+         *
+         * За столько секунд ответ от сервера приходит при любом живом
+         * соединении: задержка в одну-две секунды — обычное дело.
+         */
+        private const val SILENCE_WINDOW_MILLIS = 45_000L
 
         /** Адрес интерфейса-заглушки kill switch. */
         private const val KILL_SWITCH_ADDRESS = "10.255.255.1"

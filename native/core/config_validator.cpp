@@ -142,6 +142,10 @@ const std::vector<std::string>& allowlist() {
         "tran-window",
         "connect-retry",
         "connect-timeout",
+        "ping-restart",
+        "ping-exit",
+        "keepalive",
+        "infinite",
 
         // TLS и криптография.
         "remote-cert-tls",
@@ -297,6 +301,55 @@ std::vector<std::string> allowedDirectives() {
     return allowlist();
 }
 
+/// Есть ли в конфигурации директива контроля простоя соединения.
+///
+/// Такие директивы взаимно исключают друг друга, поэтому значение по
+/// умолчанию добавляется только когда их нет вовсе.
+bool hasKeepalivePolicy(const std::string& config) {
+    std::istringstream stream(config);
+    std::string line;
+
+    bool insideInlineBlock = false;
+
+    while (std::getline(stream, line)) {
+        const auto trimmed = trim(line);
+
+        if (insideInlineBlock) {
+            if (trimmed.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            continue;
+        }
+
+        if (!trimmed.empty() && trimmed.front() == '<') {
+            if (trimmed.find("</") == std::string::npos) {
+                insideInlineBlock = true;
+            }
+            continue;
+        }
+
+        const auto comment = line.find_first_of("#;");
+        if (comment != std::string::npos) {
+            line = line.substr(0, comment);
+        }
+        line = trim(line);
+        if (line.empty()) {
+            continue;
+        }
+
+        std::istringstream directiveStream(line);
+        std::string directive;
+        directiveStream >> directive;
+
+        if (directive == "ping-restart" || directive == "ping-exit" ||
+            directive == "keepalive" || directive == "infinite") {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 std::string normalizeConfig(const std::string& config) {
     std::istringstream stream(config);
     std::string line;
@@ -350,6 +403,15 @@ std::string normalizeConfig(const std::string& config) {
 
         result += line;
         result += '\n';
+    }
+
+    if (!hasKeepalivePolicy(config)) {
+        // Без контроля простоя соединение с пропавшим сервером считается
+        // живым: UDP не сообщает об обрыве, и туннель остаётся поднятым
+        // молча. Тогда и kill switch не включается — трафик уходит в
+        // туннель, из которого ничего не приходит. Значение по умолчанию
+        // даёт ядру заметить обрыв и сообщить о нём.
+        result = "ping-restart 15\n" + result;
     }
 
     return result;

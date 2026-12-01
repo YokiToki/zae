@@ -19,6 +19,10 @@ set -uo pipefail
 
 PROFILE="${1:?нужен путь к профилю .ovpn}"
 
+# Вариант тестового сервера, если он запускается этим репозиторием.
+# Пусто — сервер считается внешним, и его нельзя останавливать.
+VARIANT="${ZAE_TEST_VARIANT:-}"
+
 ADB="${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}"
 PACKAGE="io.github.yokitoki.zae.tv"
 RECEIVER="$PACKAGE/.debug.ZaeDebugReceiver"
@@ -54,7 +58,7 @@ wait_for_log() {
     local timeout="${2:-30}"
     local waited=0
     while [ "$waited" -lt "$timeout" ]; do
-        if "$ADB" logcat -d 2>/dev/null | grep -q "$pattern"; then
+        if "$ADB" logcat -d 2>/dev/null | grep -qE "$pattern"; then
             return 0
         fi
         sleep 1
@@ -92,6 +96,51 @@ if echo "$INTERFACE" | grep -q "tun0"; then
     check "тун-интерфейс поднят" yes
 else
     check "тун-интерфейс поднят" no
+fi
+
+echo "Смена сети"
+"$ADB" shell svc wifi disable >/dev/null 2>&1
+sleep 8
+"$ADB" shell svc wifi enable >/dev/null 2>&1
+sleep 15
+if wait_for_log "ZaeNetwork.*Сеть (изменилась|потеряна)" 30; then
+    check "смена сети замечена наблюдателем" yes
+else
+    check "смена сети замечена наблюдателем" no
+fi
+if "$ADB" logcat -d 2>/dev/null | grep -q "ZaeVpn.*Состояние: Подключено"; then
+    check "соединение восстановилось после смены сети" yes
+else
+    check "соединение восстановилось после смены сети" no
+fi
+
+echo "Kill switch при обрыве соединения"
+if [ -n "${VARIANT}" ]; then
+    SERVER_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/run-server.sh"
+    "${SERVER_SCRIPT}" --stop --variant "${VARIANT}" >/dev/null 2>&1
+
+    # Сторожевой таймер замечает умерший туннель по исходящему трафику без
+    # ответа: ядро в пользовательском режиме простоями не следит.
+    if wait_for_log "ZaeVpn.*Интерфейс-заглушка поднят" 120; then
+        check "поднят интерфейс-заглушка вместо туннеля" yes
+    else
+        check "поднят интерфейс-заглушка вместо туннеля" no
+    fi
+
+    if "$ADB" shell "ping -c 2 -W 2 10.0.2.2" 2>/dev/null | grep -q "bytes from"; then
+        check "трафик наружу не проходит" no
+    else
+        check "трафик наружу не проходит" yes
+    fi
+
+    "${SERVER_SCRIPT}" --variant "${VARIANT}" >/dev/null 2>&1
+    if wait_for_log "ZaeVpn.*Состояние: Подключено" 90; then
+        check "соединение восстановилось после возврата сервера" yes
+    else
+        check "соединение восстановилось после возврата сервера" no
+    fi
+else
+    echo "  пропуск: вариант сервера не задан (ZAE_TEST_VARIANT)"
 fi
 
 echo "Отзыв разрешения VPN"
