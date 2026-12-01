@@ -103,6 +103,10 @@ CI.
 | Запись DNS через динамическое хранилище | `sudo native/build/macos-arm64/helper/zae-helper --dns-store-write 10.8.0.1` | ✅ работает без блокировки SystemConfiguration |
 | Два параллельных туннеля, DNS и восстановление на macOS | `sudo tools/ovpn-test-server/tests/macos-parallel-check.sh` | ⚠️ требует прав root |
 | Сосуществование с другими клиентами OpenVPN на macOS | `sudo tools/ovpn-test-server/tests/macos-dns-conflict-check.sh` | ⚠️ требует прав root; проверяет уступку слота и сохранность чужих служебных ключей |
+| Перенос конфигурации ядра в платформенную форму | `ctest --test-dir native/build/macos-arm64 -R tunnel_config` | ✅ 30 проверок: адреса, маршруты, исключения, DNS, MTU, JSON |
+| Сквозное подключение на Android (эмулятор) | `tools/ovpn-test-server/tests/android-fd-stress.sh <профиль> 1` | ✅ интерфейс `tun0` с адресом и DNS из push-опций ядра; после отключения интерфейс и маршруты сняты |
+| Утечка DNS на Android | подключение через `adb`, затем `adb shell ping -c 1 example.com` | ✅ без VPN имя разрешается, с VPN — не разрешается: запрос уходит на DNS туннеля, системный резолвер не используется |
+| Владение дескриптором тун-интерфейса на Android | `tools/ovpn-test-server/tests/android-fd-stress.sh <профиль> 100` | ✅ 100 циклов подключения и отключения: число дескрипторов не растёт, ошибок в журнале нет |
 
 Тестовые наборы Kotlin в `commonTest` пока пусты — наполнение относится к M3
 (доменный слой).
@@ -237,6 +241,35 @@ ctest --test-dir build/macos-arm64 --output-on-failure
 # спецификации
 openspec validate --all --strict
 ```
+
+### Проверка на эмуляторе Android
+
+```bash
+# эмулятор и установка
+~/Library/Android/sdk/emulator/emulator -avd Television_1080p -no-snapshot &
+adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk
+adb shell appops set io.github.yokitoki.zae.tv ACTIVATE_VPN allow
+
+# профиль для эмулятора: хост с точки зрения эмулятора — 10.0.2.2
+sed 's/remote 127.0.0.1/remote 10.0.2.2/' \
+    tools/ovpn-test-server/profiles/client-userpass.ovpn > /tmp/client-emu.ovpn
+
+# подключение: профиль передаётся прямо в broadcast, потому что файл,
+# выложенный через adb, приложению недоступен
+adb shell am broadcast --allow-background-activity-starts --user 0 \
+    -n io.github.yokitoki.zae.tv/.debug.ZaeDebugReceiver \
+    -a io.github.yokitoki.zae.tv.CONNECT \
+    --es configBase64 "$(base64 -i /tmp/client-emu.ovpn | tr -d '\n')" \
+    --es user zae --es pass zae-test
+
+# состояние тун-интерфейса и журнал
+adb shell ip addr show tun0
+adb logcat -d -s ZaeVpn:V zae-jni:V
+```
+
+Профиль для одноразового challenge (OTP) добавляется параметром
+`--es response <код>`; код вычисляется командой из `docs/testing.md` раздела
+про тестовый сервер.
 
 Отчёты Gradle: `shared/build/reports/tests/` и
 `androidApp/build/reports/tests/`.
