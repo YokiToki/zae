@@ -27,6 +27,8 @@
 
 #include "network_state.hpp"
 #include "ipc_service.hpp"
+#include "zae/ipc/client.hpp"
+#include "zae/ipc/protocol.hpp"
 #include "zae/core/config_validator.hpp"
 #include "zae/core/mac_dns.hpp"
 #include "zae/core/mac_tun_adapter.hpp"
@@ -58,6 +60,12 @@ void printUsage() {
               << "  zae-helper --dns-fallback-test\n"
               << "  zae-helper --dns-damage-test\n"
               << "  zae-helper --restore-dns\n"
+              << "  zae-helper --ipc <команда> [--socket <путь>]\n"
+              << "      --ipc list            список активных сессий\n"
+              << "      --ipc connect <профиль> [--user <логин>] [--pass <пароль>]\n"
+              << "      --ipc state <сессия>  состояние сессии\n"
+              << "      --ipc stop <сессия>   остановка сессии\n"
+              << "      --ipc ping            проверка живости помощника\n"
               << "  zae-helper --dns-ownership\n"              << "  zae-helper --dns-set <setup|state> <адрес>\n"
               << "\n"
               << "В режиме --connect помощник принимает команды в стандартном вводе:\n"
@@ -617,6 +625,169 @@ int runDnsFallbackTest() {
     return resolves ? 0 : 1;
 }
 
+/// Текстовое имя состояния сессии для вывода клиента.
+const char* sessionStateText(zae::ipc::SessionStateKind state) {
+    switch (state) {
+        case zae::ipc::SessionStateKind::Connecting:
+            return "подключение";
+        case zae::ipc::SessionStateKind::Connected:
+            return "подключено";
+        case zae::ipc::SessionStateKind::Disconnecting:
+            return "отключение";
+        case zae::ipc::SessionStateKind::Error:
+            return "ошибка";
+        case zae::ipc::SessionStateKind::Disconnected:
+        default:
+            return "отключено";
+    }
+}
+
+/// Выводит сведения о сессии в виде «поле=значение».
+///
+/// Формат разбирается скриптами проверки, поэтому он устойчив:
+/// каждое поле на своей строке, значения без пробелов.
+void printSession(const zae::ipc::SessionInfo& session) {
+    std::cout << "session=" << session.id << '\n';
+    std::cout << "profile=" << session.profileId << '\n';
+    std::cout << "state=" << sessionStateText(session.state) << '\n';
+    std::cout << "bytesIn=" << session.bytesIn << '\n';
+    std::cout << "bytesOut=" << session.bytesOut << '\n';
+}
+
+/// Режим клиента защищённого IPC: обмен с помощником от имени
+/// обычного пользователя.
+///
+/// Существует не только для приложения, но и для проверки: сквозной
+/// сценарий должен убедиться, что подключение действительно идёт через
+/// защищённый канал, а не в обход него.
+int runIpcClient(int argc, char** argv) {
+    if (argc < 3) {
+        std::cerr << "Укажите команду: list, connect, state, stop или ping\n";
+        return 1;
+    }
+
+    const std::string action = argv[2];
+
+    zae::ipc::IpcClientConfig config;
+    config.clientName = "zae-cli";
+
+    std::string profilePath;
+    std::string sessionId;
+    std::string username;
+    std::string password;
+    bool credentialsValid = false;
+
+    for (int i = 3; i < argc; ++i) {
+        const std::string argument = argv[i];
+        if (argument == "--socket" && i + 1 < argc) {
+            config.socketPath = argv[++i];
+        } else if (argument == "--user" && i + 1 < argc) {
+            username = argv[++i];
+            credentialsValid = true;
+        } else if (argument == "--pass" && i + 1 < argc) {
+            password = argv[++i];
+            credentialsValid = true;
+        } else if (argument.rfind("--", 0) == 0) {
+            std::cerr << "Неизвестный параметр: " << argument << '\n';
+            return 1;
+        } else if (profilePath.empty() && action == "connect") {
+            profilePath = argument;
+        } else if (sessionId.empty()) {
+            sessionId = argument;
+        }
+    }
+
+    zae::ipc::IpcClient client(config);
+    zae::ipc::IpcError error;
+    if (!client.connect(error)) {
+        std::cerr << "Не удалось подключиться к помощнику: " << error.message << '\n';
+        return 1;
+    }
+
+    if (action == "ping") {
+        if (!client.ping(error)) {
+            std::cerr << "Помощник не отвечает: " << error.message << '\n';
+            return 1;
+        }
+        std::cout << "helper=отвечает version=" << client.serverVersion() << '\n';
+        return 0;
+    }
+
+    if (action == "list") {
+        std::vector<zae::ipc::SessionInfo> sessions;
+        if (!client.listSessions(sessions, error)) {
+            std::cerr << "Не удалось получить список сессий: " << error.message << '\n';
+            return 1;
+        }
+        for (const auto& session : sessions) {
+            printSession(session);
+            std::cout << "--\n";
+        }
+        std::cout << "sessions=" << sessions.size() << '\n';
+        return 0;
+    }
+
+    if (action == "connect") {
+        if (profilePath.empty()) {
+            std::cerr << "Укажите путь к профилю .ovpn\n";
+            return 1;
+        }
+        std::ifstream file(profilePath);
+        if (!file) {
+            std::cerr << "Не удалось прочитать профиль: " << profilePath << '\n';
+            return 1;
+        }
+        const std::string content((std::istreambuf_iterator<char>(file)),
+                                  std::istreambuf_iterator<char>());
+
+        zae::ipc::ConnectRequest request;
+        request.profileId = profilePath;
+        request.config = content;
+        if (credentialsValid) {
+            request.username = username;
+            request.password = password;
+        }
+
+        std::string newSessionId;
+        if (!client.connectSession(request, newSessionId, error)) {
+            std::cerr << "Подключение отклонено: " << error.message << '\n';
+            return 1;
+        }
+        std::cout << "session=" << newSessionId << '\n';
+        return 0;
+    }
+
+    if (action == "state") {
+        if (sessionId.empty()) {
+            std::cerr << "Укажите идентификатор сессии\n";
+            return 1;
+        }
+        zae::ipc::SessionInfo session;
+        if (!client.sessionState(sessionId, session, error)) {
+            std::cerr << "Не удалось получить состояние: " << error.message << '\n';
+            return 1;
+        }
+        printSession(session);
+        return 0;
+    }
+
+    if (action == "stop") {
+        if (sessionId.empty()) {
+            std::cerr << "Укажите идентификатор сессии\n";
+            return 1;
+        }
+        if (!client.disconnectSession(sessionId, error)) {
+            std::cerr << "Не удалось остановить сессию: " << error.message << '\n';
+            return 1;
+        }
+        std::cout << "session=" << sessionId << " state=отключение\n";
+        return 0;
+    }
+
+    std::cerr << "Неизвестная команда: " << action << '\n';
+    return 1;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         printUsage();
@@ -769,6 +940,10 @@ int main(int argc, char** argv) {
         }
         std::cout << '\n';
         return 0;
+    }
+
+    if (command == "--ipc") {
+        return runIpcClient(argc, argv);
     }
 
     if (command == "--restore-dns") {
