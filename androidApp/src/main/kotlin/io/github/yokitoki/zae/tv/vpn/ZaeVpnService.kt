@@ -128,8 +128,12 @@ class ZaeVpnService : VpnService() {
                         handleEvent(sessionId, event)
                     }
                     val stats = ZaeNative.sessionStats(sessionId)
-                    if (stats.size >= 2) {
-                        Log.i(TAG, "Счётчики: в=${stats[0]} out=${stats[1]}")
+                    if (stats.size >= 5) {
+                        Log.i(
+                            TAG,
+                            "Счётчики: в=${stats[0]} out=${stats[1]} " +
+                                "пакетов=${stats[2]}/${stats[3]} время=${stats[4]}с"
+                        )
                     }
                     Thread.sleep(1000)
                 } catch (e: InterruptedException) {

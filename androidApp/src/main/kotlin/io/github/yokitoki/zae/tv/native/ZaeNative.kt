@@ -58,7 +58,12 @@ object ZaeNative {
     @JvmStatic
     external fun sessionState(sessionId: String): Int
 
-    /** Счётчики трафика: [bytesIn, bytesOut]. */
+    /**
+     * Счётчики трафика.
+     *
+     * Порядок значений: входящие байты, исходящие байты, входящие пакеты,
+     * исходящие пакеты, длительность соединения в секундах.
+     */
     @JvmStatic
     external fun sessionStats(sessionId: String): LongArray
 

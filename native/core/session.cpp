@@ -24,6 +24,7 @@
 
 #include "zae/core/session.hpp"
 #include "zae/core/config_validator.hpp"
+#include "zae/core/event_dispatcher.hpp"
 
 #include <openvpn/common/base64.hpp>
 #include <openvpn/common/platform.hpp>
@@ -32,6 +33,7 @@
 #include <client/ovpncli.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <mutex>
 #include <sstream>
@@ -203,6 +205,8 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
     void clearAuthFailed() { authFailed_.store(false); }
 
     /// Читает счётчики трафика тун-интерфейса.
+    ///
+    /// Ядро сообщает байты, пакеты и ошибки по каждому направлению.
     TrafficStats readStats() const {
         TrafficStats stats;
         const auto tun = tun_stats();
@@ -211,6 +215,18 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
         }
         if (tun.bytesOut > 0) {
             stats.bytesOut = static_cast<std::uint64_t>(tun.bytesOut);
+        }
+        if (tun.packetsIn > 0) {
+            stats.packetsIn = static_cast<std::uint64_t>(tun.packetsIn);
+        }
+        if (tun.packetsOut > 0) {
+            stats.packetsOut = static_cast<std::uint64_t>(tun.packetsOut);
+        }
+        if (tun.errorsIn > 0) {
+            stats.errorsIn = static_cast<std::uint64_t>(tun.errorsIn);
+        }
+        if (tun.errorsOut > 0) {
+            stats.errorsOut = static_cast<std::uint64_t>(tun.errorsOut);
         }
         return stats;
     }
@@ -451,7 +467,10 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
 
 } // namespace
 
-struct Session::Impl {
+// Реализация сессии наследует enable_shared_from_this: обратные вызовы
+// ядра и подписка на события должны обращаться к сессии по слабой ссылке,
+// иначе образуется цикл владения.
+struct Session::Impl : public std::enable_shared_from_this<Session::Impl> {
     std::string id;
     std::string profileId;
 
@@ -462,9 +481,26 @@ struct Session::Impl {
     TrafficStats stats;
     EventSink sink;
 
+    /// Единый поток доставки событий.
+    ///
+    /// События ядра приходят из потока соединения, состояние сообщает рабочий
+    /// поток сессии, а внешний код может требовать ввод из любого потока.
+    /// Единый поток доставки делает порядок событий независимым от того,
+    /// кто успел раньше.
+    std::shared_ptr<EventDispatcher> dispatcher;
+
     std::shared_ptr<CoreClient> client;
     std::thread worker;
+    std::thread::id workerId;
+
     std::atomic<bool> stopRequested{false};
+
+    /// Признак того, что рабочий поток сессии завершился.
+    std::atomic<bool> finished{true};
+
+    /// Синхронизация ожидания завершения рабочего потока.
+    std::mutex finishMutex;
+    std::condition_variable finishCv;
 
     /// Текст конфигурации, с которым запускается сессия.
     std::string config;
@@ -474,6 +510,19 @@ struct Session::Impl {
     SocketProtectCallback protect;
     bool requireSocketProtect = false;
 
+    /// Число допустимых неудачных попыток аутентификации. Ноль — без
+    /// ограничения.
+    int maxAuthAttempts = 0;
+
+    /// Счётчик неудачных попыток аутентификации.
+    std::atomic<int> authAttempts{0};
+
+    /// Момент установления соединения: от него считается длительность.
+    std::chrono::steady_clock::time_point connectedAt;
+
+    /// Признак того, что соединение установлено.
+    bool connected = false;
+
     /// Учётные данные, ожидающие от пользователя.
     PendingCreds pending;
 
@@ -481,13 +530,20 @@ struct Session::Impl {
     bool authCancelled = false;
 
     void emit(const SessionEvent& event) {
-        EventSink sinkCopy;
+        if (dispatcher) {
+            dispatcher->post(event);
+        }
+    }
+
+    /// Доставляет событие подписчику сессии.
+    void deliver(const SessionEvent& event) {
+        EventSink target;
         {
             std::lock_guard<std::mutex> lock(mutex);
-            sinkCopy = sink;
+            target = sink;
         }
-        if (sinkCopy) {
-            sinkCopy(event);
+        if (target) {
+            target(event);
         }
     }
 
@@ -495,23 +551,36 @@ struct Session::Impl {
     ///
     /// Ядро допускает только одно подключение на экземпляр клиента, поэтому
     /// на каждую попытку (в том числе после challenge) создаётся новый.
+    ///
+    /// Обратный вызов ядра держит на сессию слабую ссылку: сильная ссылка
+    /// образовала бы цикл (сессия → ядро → сессия), и ядро вместе со
+    /// своим сетевым стеком никогда не освободился бы.
     std::shared_ptr<CoreClient> createClient() {
+        std::weak_ptr<Impl> weak = weak_from_this();
         auto created = std::make_shared<CoreClient>(
-            [this](const SessionEvent& event) {
+            [weak](const SessionEvent& event) {
+                auto holder = weak.lock();
+                if (!holder) {
+                    // Сессия уже освобождена: событие доставлять некому.
+                    return;
+                }
                 if (event.kind == SessionEvent::Kind::Stats) {
-                    std::lock_guard<std::mutex> lock(mutex);
-                    stats = event.stats;
+                    std::lock_guard<std::mutex> lock(holder->mutex);
+                    holder->stats = event.stats;
                 }
                 if (event.kind == SessionEvent::Kind::StateChanged) {
                     // Ядро сообщает об establishment/разрыве соединения
                     // самостоятельно: без этого состояние сессии оставалось
                     // бы «Подключение» даже после успешного соединения.
-                    {
-                        std::lock_guard<std::mutex> lock(mutex);
-                        state = event.state;
-                    }
+                    holder->updateState(event.state);
                 }
-                emit(event);
+                if (event.kind == SessionEvent::Kind::StateChanged &&
+                    event.state == SessionState::Connected) {
+                    // Соединение установлено: счётчик неудачных попыток
+                    // аутентификации сбрасывается.
+                    holder->authAttempts.store(0);
+                }
+                holder->emit(event);
             },
             tun, protect, requireSocketProtect);
         {
@@ -521,11 +590,24 @@ struct Session::Impl {
         return created;
     }
 
-    void setState(SessionState newState) {
-        {
-            std::lock_guard<std::mutex> lock(mutex);
-            state = newState;
+    /// Обновляет состояние сессии без публикации события.
+    ///
+    /// Используется обработчиком ядра: событие о состоянии уже доставляется
+    /// подписчику, повторно публиковать его не нужно.
+    void updateState(SessionState newState) {
+        std::lock_guard<std::mutex> lock(mutex);
+        state = newState;
+        if (newState == SessionState::Connected) {
+            connected = true;
+            connectedAt = std::chrono::steady_clock::now();
+        } else if (newState == SessionState::Disconnected ||
+                   newState == SessionState::Error) {
+            connected = false;
         }
+    }
+
+    void setState(SessionState newState) {
+        updateState(newState);
         SessionEvent event;
         event.kind = SessionEvent::Kind::StateChanged;
         event.state = newState;
@@ -537,9 +619,8 @@ struct Session::Impl {
     /// wantsResponse различает два случая: в профиле задан статический
     /// challenge и нужен только ответ на него, либо нужны логин и пароль.
     ///
-    /// Возвращает false, если сессию остановили. Отмена запроса
-    /// пользователем не прерывает сессию: ожидание возобновляется, чтобы
-    /// можно было ввести данные повторно.
+    /// Возвращает false, если сессию остановили или пользователь отменил
+    /// ввод.
     bool requestAuth(const std::string& challenge, bool isDynamic, bool wantsResponse) {
         {
             std::lock_guard<std::mutex> lock(mutex);
@@ -564,10 +645,14 @@ struct Session::Impl {
                 return false;
             }
             if (authCancelled) {
-                // Пользователь отменил ввод: ждём следующего запроса.
+                // Пользователь отменил ввод: сессия завершается штатно.
                 authCancelled = false;
                 pending = PendingCreds{};
-                continue;
+                SessionEvent cancelled;
+                cancelled.kind = SessionEvent::Kind::Log;
+                cancelled.message = "ввод учётных данных отменён пользователем";
+                emit(cancelled);
+                return false;
             }
             if (!pending.valid) {
                 return false;
@@ -580,6 +665,70 @@ struct Session::Impl {
         }
     }
 
+    /// Просит остановить сессию. Может вызываться из любого потока.
+    ///
+    /// Повторные вызовы ничего не меняют: состояние остановки выставляется
+    /// один раз, ядро останавливается один раз.
+    void requestStop() {
+        const bool first = !stopRequested.exchange(true);
+        credsReady.notify_all();
+        if (!first) {
+            return;
+        }
+        std::shared_ptr<CoreClient> current;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            current = client;
+        }
+        if (current) {
+            current->stop();
+        }
+    }
+
+    /// Ждёт завершения рабочего потока сессии.
+    ///
+    /// Вызов из самого рабочего потока возвращается сразу: ждать себя
+    /// нельзя. Вызов из потока доставки событий тоже возвращается сразу:
+    /// рабочий поток завершается сам, а ожидание здесь привело бы к
+    /// взаимоблокировке — рабочий поток ждёт поток доставки при закрытии
+    /// очереди.
+    void awaitFinished() {
+        if (worker.joinable() && worker.get_id() == std::this_thread::get_id()) {
+            return;
+        }
+        std::unique_lock<std::mutex> lock(finishMutex);
+        finishCv.wait(lock, [this] { return finished.load(); });
+    }
+
+    /// Помечает рабочий поток завершённым.
+    void markFinished() {
+        {
+            std::lock_guard<std::mutex> lock(finishMutex);
+            finished.store(true);
+        }
+        finishCv.notify_all();
+    }
+
+    /// Закрывает очередь событий: накопленные события доставляются, новые
+    /// отбрасываются.
+    void closeDispatcher() {
+        if (dispatcher) {
+            dispatcher->close();
+        }
+    }
+
+    /// Считает длительность текущего соединения.
+    std::uint64_t connectionSeconds() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!connected) {
+            return 0;
+        }
+        const auto elapsed = std::chrono::steady_clock::now() - connectedAt;
+        const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(elapsed);
+        return static_cast<std::uint64_t>(seconds.count() > 0 ? seconds.count() : 0);
+    }
+
+
     /// Основной цикл сессии: подключение, ожидание учётных данных, переподключение.
     ///
     /// На каждую попытку подключения создаётся новый экземпляр ядра: ядро
@@ -590,6 +739,8 @@ struct Session::Impl {
         std::string challengeText;
         std::string challengeCookie;
         bool dynamicChallenge = false;
+        // Признак того, что сессия завершилась ошибкой, а не штатно.
+        bool failed = false;
 
         while (!stopRequested.load()) {
             auto core = createClient();
@@ -671,10 +822,24 @@ struct Session::Impl {
 
             if (core->authFailed()) {
                 // Сервер отверг учётные данные: повторно запрашиваем ввод.
+                // Число неудачных попыток считается: при достижении предела
+                // сессия завершается, чтобы не оставлять её висеть и не
+                // долбить сервер.
                 core->clearAuthFailed();
                 haveCreds = false;
                 dynamicChallenge = false;
                 challengeText.clear();
+
+                const int attempts = authAttempts.fetch_add(1) + 1;
+                if (maxAuthAttempts > 0 && attempts >= maxAuthAttempts) {
+                    SessionEvent event;
+                    event.kind = SessionEvent::Kind::Error;
+                    event.message = "превышено число неудачных попыток аутентификации: " +
+                                   std::to_string(attempts);
+                    emit(event);
+                    failed = true;
+                    break;
+                }
                 continue;
             }
 
@@ -683,22 +848,36 @@ struct Session::Impl {
                 event.kind = SessionEvent::Kind::Error;
                 event.message = status.message.empty() ? "ошибка соединения" : status.message;
                 emit(event);
+                failed = true;
             }
             break;
         }
 
-        setState(SessionState::Disconnected);
+        setState(failed ? SessionState::Error : SessionState::Disconnected);
+        markFinished();
     }
 };
 
-Session::Session(std::string id, std::string profileId)
-    : impl_(std::make_unique<Impl>()) {
+Session::Session(std::string id, std::string profileId) : impl_(std::make_shared<Impl>()) {
     impl_->id = std::move(id);
     impl_->profileId = std::move(profileId);
 }
 
 Session::~Session() {
-    stop();
+    impl_->requestStop();
+    impl_->awaitFinished();
+
+    if (impl_->worker.joinable()) {
+        if (impl_->worker.get_id() == std::this_thread::get_id()) {
+            // Сессия уничтожена из собственного рабочего потока: ждать себя
+            // нельзя. Рабочий поток держит ссылку на объект и завершится сам.
+            impl_->worker.detach();
+        } else {
+            impl_->worker.join();
+        }
+    }
+
+    impl_->closeDispatcher();
 }
 
 std::string Session::start(const std::string& config, EventSink sink, SessionOptions options) {
@@ -725,7 +904,24 @@ std::string Session::start(const std::string& config, EventSink sink, SessionOpt
         impl_->tun = std::move(options.tun);
         impl_->protect = std::move(options.protect);
         impl_->requireSocketProtect = options.requireSocketProtect;
+        impl_->maxAuthAttempts = options.maxAuthAttempts;
     }
+
+    impl_->authAttempts.store(0);
+    impl_->finished.store(false);
+
+    // Единый поток доставки событий: подписка пользователя вызывается
+    // всегда в одном потоке и в порядке постановки событий в очередь.
+    //
+    // Подписка держит на сессию слабую ссылку: сильная ссылка образовала бы
+    // цикл (сессия → очередь событий → сессия), из-за которого очередь
+    // вместе с сетевым стеком ядра никогда не освобождалась бы.
+    std::weak_ptr<Impl> weak = impl_;
+    impl_->dispatcher = EventDispatcher::create([weak](const SessionEvent& event) {
+        if (auto holder = weak.lock()) {
+            holder->deliver(event);
+        }
+    });
 
     // Первая проверка профиля: некорректная конфигурация отсекается до
     // запуска фонового потока. Рабочее ядро создаётся отдельно в run(),
@@ -741,28 +937,28 @@ std::string Session::start(const std::string& config, EventSink sink, SessionOpt
         event.message = errorOut;
         impl_->emit(event);
         impl_->setState(SessionState::Error);
+        impl_->markFinished();
+        impl_->closeDispatcher();
         return errorOut;
     }
 
-    impl_->worker = std::thread([this, autologin, staticChallenge]() {
-        impl_->run(autologin, staticChallenge);
+    // Рабочий поток держит сессию сильной ссылкой: сессия переживает
+    // поток, а не наоборот.
+    std::shared_ptr<Impl> holder = impl_;
+    impl_->worker = std::thread([holder, autologin, staticChallenge]() {
+        holder->run(autologin, staticChallenge);
     });
+    impl_->workerId = impl_->worker.get_id();
 
     return {};
 }
 
 void Session::stop() {
-    impl_->stopRequested.store(true);
-
-    if (impl_->client) {
-        impl_->client->stop();
-    }
-
-    impl_->credsReady.notify_all();
-
-    if (impl_->worker.joinable()) {
-        impl_->worker.join();
-    }
+    // Остановка безопасна из любого потока: из рабочего потока сессии, из
+    // потока доставки событий и из потока вызывающего кода.
+    impl_->requestStop();
+    impl_->awaitFinished();
+    impl_->closeDispatcher();
 }
 
 SessionState Session::state() const noexcept {
@@ -771,11 +967,24 @@ SessionState Session::state() const noexcept {
 }
 
 TrafficStats Session::stats() const noexcept {
-    if (impl_->client) {
-        return impl_->client->readStats();
+    TrafficStats stats;
+    std::shared_ptr<CoreClient> current;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        current = impl_->client;
     }
-    std::lock_guard<std::mutex> lock(impl_->mutex);
-    return impl_->stats;
+    if (current) {
+        stats = current->readStats();
+    } else {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        stats = impl_->stats;
+    }
+    stats.connectedSeconds = impl_->connectionSeconds();
+    return stats;
+}
+
+int Session::authAttempts() const noexcept {
+    return impl_->authAttempts.load();
 }
 
 void Session::provideCredentials(const std::string& username, const std::string& password) {

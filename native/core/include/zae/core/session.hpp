@@ -11,44 +11,10 @@
 #include <string>
 #include <vector>
 
+#include "zae/core/events.hpp"
 #include "zae/core/tun_provider.hpp"
 
 namespace zae::core {
-
-/// Состояние сессии. Дублирует состояния, видимые в Kotlin (TunnelState).
-enum class SessionState {
-    Disconnected,
-    Connecting,
-    Connected,
-    Disconnecting,
-    Error,
-};
-
-/// Запрос учётных данных или ответа на challenge.
-struct AuthChallenge {
-    std::string challenge;
-    bool isDynamic;
-};
-
-/// Счётчики трафика сессии.
-struct TrafficStats {
-    std::uint64_t bytesIn = 0;
-    std::uint64_t bytesOut = 0;
-};
-
-/// Событие сессии, транслируемое в Kotlin.
-struct SessionEvent {
-    enum class Kind { StateChanged, AuthRequired, Log, Stats, Error };
-
-    Kind kind = Kind::StateChanged;
-    SessionState state = SessionState::Disconnected;
-    AuthChallenge challenge;
-    TrafficStats stats;
-    std::string message;
-};
-
-/// Подписка на события сессии.
-using EventSink = std::function<void(const SessionEvent&)>;
 
 /// Защита транспортного сокета от маршрутизации через сам VPN.
 ///
@@ -85,6 +51,14 @@ struct SessionOptions {
     /// Если значение равно false, push-опция `dhcp-option DNS` отбрасывается
     /// ядром, и системные DNS-серверы не меняются.
     bool applySystemDns = true;
+
+    /// Число допустимых неудачных попыток аутентификации.
+    ///
+    /// Ноль означает бесконечные попытки: пользователь может вводить пароль
+    /// столько раз, сколько считает нужным. Положительное значение
+    /// ограничивает число попыток: после исчерпания сессия завершается
+    /// ошибкой, чтобы не долбить сервер и не оставлять сессию висеть.
+    int maxAuthAttempts = 0;
 };
 
 /// Управление жизненным циклом одной VPN-сессии.
@@ -104,10 +78,16 @@ class Session {
     std::string start(const std::string& config, EventSink sink, SessionOptions options = {});
 
     /// Останавливает сессию.
+    ///
+    /// Безопасно вызывается из любого потока, в том числе из потока самой
+    /// сессии и из подписки на события. Повторные вызовы ничего не делают.
     void stop();
 
     SessionState state() const noexcept;
     TrafficStats stats() const noexcept;
+
+    /// Число неудачных попыток аутентификации за время сессии.
+    int authAttempts() const noexcept;
 
     /// Передаёт ответ на запрос аутентификации.
     void provideCredentials(const std::string& username, const std::string& password);
@@ -116,7 +96,7 @@ class Session {
 
   private:
     struct Impl;
-    std::unique_ptr<Impl> impl_;
+    std::shared_ptr<Impl> impl_;
 };
 
 } // namespace zae::core

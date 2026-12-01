@@ -25,13 +25,16 @@
 #include <android/log.h>
 
 #include <atomic>
+#include <cstdint>
 #include <chrono>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <vector>
 
 #include <unistd.h>
@@ -270,86 +273,165 @@ class AndroidTunProvider final : public zae::core::TunProvider {
 
 } // namespace
 
+/// Бросает в Java исключение с указанным текстом.
+///
+/// Текст ошибки переносится полностью: иначе причина сбоя теряется на
+/// границе языков и в Kotlin остаётся только «что-то пошло не так».
+void throwJava(JNIEnv* env, const char* className, const std::string& message) {
+    // Исключение, уже ожидающее в JVM, мешает бросить новое: сначала
+    // снимаем его, чтобы не потерять исходную причину в цепочке.
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+    }
+    jclass clazz = env->FindClass(className);
+    if (clazz == nullptr) {
+        env->ExceptionClear();
+        clazz = env->FindClass("java/lang/RuntimeException");
+        if (clazz == nullptr) {
+            env->ExceptionClear();
+            return;
+        }
+    }
+    env->ThrowNew(clazz, message.c_str());
+    env->DeleteLocalRef(clazz);
+}
+
+/// Выполняет тело функции и переводит исключение C++ в исключение Java.
+///
+/// Исключение, дошедшее до границы JNI, иначе привело бы к аварийному
+/// завершению процесса: JVM не может продолжить вызов, внутри которого
+/// C++ бросил исключение.
+template <typename Fn>
+auto guarded(JNIEnv* env, Fn&& body) -> decltype(body()) {
+    using Result = decltype(body());
+    try {
+        return body();
+    } catch (const std::exception& error) {
+        throwJava(env, "java/lang/RuntimeException",
+                  std::string("ошибка нативного слоя: ") + error.what());
+    } catch (...) {
+        throwJava(env, "java/lang/RuntimeException",
+                  "ошибка нативного слоя: неизвестное исключение");
+    }
+    if constexpr (std::is_void_v<Result>) {
+        return;
+    } else {
+        return Result{};
+    }
+}
+
+/// Строка JVM, освобождаемая автоматически.
+///
+/// Освобождение происходит при выходе из области видимости, в том числе
+/// при исключении: иначе строка осталась бы висеть в JVM после сбоя.
+class JniChars {
+  public:
+    JniChars(JNIEnv* env, jstring value) : env_(env), value_(value) {
+        if (value_ == nullptr) {
+            return;
+        }
+        chars_ = env_->GetStringUTFChars(value_, nullptr);
+        if (chars_ == nullptr) {
+            throw std::runtime_error("не удалось получить строку из JVM");
+        }
+    }
+
+    ~JniChars() {
+        if (chars_ != nullptr) {
+            env_->ReleaseStringUTFChars(value_, chars_);
+        }
+    }
+
+    JniChars(const JniChars&) = delete;
+    JniChars& operator=(const JniChars&) = delete;
+
+    /// Текст строки.
+    std::string str() const { return chars_ ? std::string(chars_) : std::string(); }
+
+  private:
+    JNIEnv* env_;
+    jstring value_;
+    const char* chars_ = nullptr;
+};
+
 extern "C" {
 
 JNIEXPORT jstring JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_nativeVersion(JNIEnv* env, jclass) {
-    return env->NewStringUTF("0.1.0");
+    return guarded(env, [&env]() -> jstring { return env->NewStringUTF("0.1.0"); });
 }
 
 JNIEXPORT jstring JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclass,
                                                                jstring profileId,
                                                                jstring config) {
-    const char* profile = env->GetStringUTFChars(profileId, nullptr);
-    const char* configuration = env->GetStringUTFChars(config, nullptr);
+    return guarded(env, [&]() -> jstring {
+        const JniChars profile(env, profileId);
+        const JniChars configuration(env, config);
 
-    auto queue = std::make_shared<EventQueue>();
+        auto queue = std::make_shared<EventQueue>();
 
-    // Дескриптор транспортного сокета, который ядро попросит защитить.
-    auto transportSocket = std::make_shared<std::atomic<int>>(-1);
+        // Дескриптор транспортного сокета, который ядро попросит защитить.
+        auto transportSocket = std::make_shared<std::atomic<int>>(-1);
 
-    zae::core::SessionOptions options;
-    // На Android транспортный сокет обязан быть исключён из маршрутизации
-    // через сам VPN, иначе соединение с сервером не установится.
-    options.requireSocketProtect = true;
+        zae::core::SessionOptions options;
+        // На Android транспортный сокет обязан быть исключён из маршрутизации
+        // через сам VPN, иначе соединение с сервером не установится.
+        options.requireSocketProtect = true;
 
-    // Защита транспортных сокетов: ядро вызывает обратный вызов из своего
-    // потока, поэтому здесь обращаемся к Kotlin через JNI.
-    //
-    // Транспортный сокет ядро создаёт раньше тун-интерфейса, поэтому сразу
-    // после старта сервиса защита может ещё не работать. Делаем несколько
-    // попыток с паузой; если защита так и не удалась, соединение падает —
-    // незащищённый сокет ушёл бы в собственный туннель.
-    options.protect = [transportSocket](int fd, const std::string& remote, bool ipv6) -> bool {
-        (void)remote;
-        (void)ipv6;
+        // Защита транспортных сокетов: ядро вызывает обратный вызов из своего
+        // потока, поэтому здесь обращаемся к Kotlin через JNI.
+        //
+        // Транспортный сокет ядро создаёт раньше тун-интерфейса, поэтому сразу
+        // после старта сервиса защита может ещё не работать. Делаем несколько
+        // попыток с паузой; если защита так и не удалась, соединение падает —
+        // незащищённый сокет ушёл бы в свой туннель.
+        options.protect = [transportSocket](int fd, const std::string& remote, bool ipv6) -> bool {
+            (void)remote;
+            (void)ipv6;
 
-        transportSocket->store(fd);
+            transportSocket->store(fd);
 
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            if (protectionReady() && protectSocket(fd)) {
-                return true;
+            for (int attempt = 0; attempt < 20; ++attempt) {
+                if (protectionReady() && protectSocket(fd)) {
+                    return true;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+
+            logInfo("не удалось защитить транспортный сокет от маршрутизации через VPN");
+            return false;
+        };
+
+        // Интерфейс создаёт платформенный слой по конфигурации ядра.
+        options.tun = std::make_shared<AndroidTunProvider>(transportSocket);
+
+        std::string id;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            id = registry().manager.createSession(
+                profile.str(), configuration.str(),
+                [queue](const zae::core::SessionEvent& event) {
+                    std::lock_guard<std::mutex> lock(queue->mutex);
+                    queue->items.push_back(encodeEvent(event));
+                },
+                std::move(options));
+            registry().queues.emplace(id, queue);
         }
 
-        logInfo("не удалось защитить транспортный сокет от маршрутизации через VPN");
-        return false;
-    };
-
-    // Интерфейс создаёт платформенный слой по конфигурации ядра.
-    options.tun = std::make_shared<AndroidTunProvider>(transportSocket);
-
-    std::string id;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        id = registry().manager.createSession(
-            profile, configuration,
-            [queue](const zae::core::SessionEvent& event) {
-                std::lock_guard<std::mutex> lock(queue->mutex);
-                queue->items.push_back(encodeEvent(event));
-            },
-            std::move(options));
-        registry().queues.emplace(id, queue);
-    }
-
-    env->ReleaseStringUTFChars(profileId, profile);
-    env->ReleaseStringUTFChars(config, configuration);
-
-    return env->NewStringUTF(id.c_str());
+        return env->NewStringUTF(id.c_str());
+    });
 }
 
 JNIEXPORT void JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_stopSession(JNIEnv* env, jclass,
                                                              jstring sessionId) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
-    {
+    guarded(env, [&]() -> void {
+        const JniChars id(env, sessionId);
         std::lock_guard<std::mutex> lock(registry().mutex);
-        registry().manager.stopSession(id);
-        registry().queues.erase(id);
-    }
-    env->ReleaseStringUTFChars(sessionId, id);
+        registry().manager.stopSession(id.str());
+        registry().queues.erase(id.str());
+    });
 }
 
 JNIEXPORT void JNICALL
@@ -357,148 +439,159 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_provideCredentials(JNIEnv* env, 
                                                                    jstring sessionId,
                                                                    jstring username,
                                                                    jstring password) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
-    const char* user = env->GetStringUTFChars(username, nullptr);
-    const char* secret = env->GetStringUTFChars(password, nullptr);
+    guarded(env, [&]() -> void {
+        const JniChars id(env, sessionId);
+        const JniChars user(env, username);
+        const JniChars secret(env, password);
 
-    std::shared_ptr<zae::core::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        session = registry().manager.session(id);
-    }
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
 
-    if (session) {
-        session->provideCredentials(user, secret);
-    }
-
-    env->ReleaseStringUTFChars(sessionId, id);
-    env->ReleaseStringUTFChars(username, user);
-    env->ReleaseStringUTFChars(password, secret);
+        if (session) {
+            session->provideCredentials(user.str(), secret.str());
+        }
+    });
 }
 
 JNIEXPORT void JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_provideChallengeResponse(JNIEnv* env, jclass,
                                                                          jstring sessionId,
                                                                          jstring response) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
-    const char* answer = env->GetStringUTFChars(response, nullptr);
+    guarded(env, [&]() -> void {
+        const JniChars id(env, sessionId);
+        const JniChars answer(env, response);
 
-    std::shared_ptr<zae::core::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        session = registry().manager.session(id);
-    }
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
 
-    if (session) {
-        session->provideChallengeResponse(answer);
-    }
-
-    env->ReleaseStringUTFChars(sessionId, id);
-    env->ReleaseStringUTFChars(response, answer);
+        if (session) {
+            session->provideChallengeResponse(answer.str());
+        }
+    });
 }
 
 JNIEXPORT void JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_cancelAuth(JNIEnv* env, jclass,
                                                            jstring sessionId) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
+    guarded(env, [&]() -> void {
+        const JniChars id(env, sessionId);
 
-    std::shared_ptr<zae::core::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        session = registry().manager.session(id);
-    }
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
 
-    if (session) {
-        session->cancelAuth();
-    }
-
-    env->ReleaseStringUTFChars(sessionId, id);
+        if (session) {
+            session->cancelAuth();
+        }
+    });
 }
 
 JNIEXPORT jint JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_sessionState(JNIEnv* env, jclass,
                                                               jstring sessionId) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
+    return guarded(env, [&]() -> jint {
+        const JniChars id(env, sessionId);
 
-    std::shared_ptr<zae::core::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        session = registry().manager.session(id);
-    }
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
 
-    const auto state = session ? session->state() : zae::core::SessionState::Disconnected;
-
-    env->ReleaseStringUTFChars(sessionId, id);
-    return static_cast<jint>(state);
+        const auto state = session ? session->state() : zae::core::SessionState::Disconnected;
+        return static_cast<jint>(state);
+    });
 }
 
 JNIEXPORT jlongArray JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_sessionStats(JNIEnv* env, jclass,
                                                              jstring sessionId) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
+    return guarded(env, [&]() -> jlongArray {
+        const JniChars id(env, sessionId);
 
-    std::shared_ptr<zae::core::Session> session;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        session = registry().manager.session(id);
-    }
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
 
-    const auto stats = session ? session->stats() : zae::core::TrafficStats{};
+        const auto stats = session ? session->stats() : zae::core::TrafficStats{};
 
-    env->ReleaseStringUTFChars(sessionId, id);
-
-    const jlong values[2] = {static_cast<jlong>(stats.bytesIn),
-                             static_cast<jlong>(stats.bytesOut)};
-    jlongArray result = env->NewLongArray(2);
-    env->SetLongArrayRegion(result, 0, 2, values);
-    return result;
+        // Порядок значений: входящие байты, исходящие байты, входящие пакеты,
+        // исходящие пакеты, длительность соединения в секундах.
+        const jlong values[5] = {static_cast<jlong>(stats.bytesIn),
+                                 static_cast<jlong>(stats.bytesOut),
+                                 static_cast<jlong>(stats.packetsIn),
+                                 static_cast<jlong>(stats.packetsOut),
+                                 static_cast<jlong>(stats.connectedSeconds)};
+        jlongArray result = env->NewLongArray(5);
+        if (result == nullptr) {
+            return nullptr;
+        }
+        env->SetLongArrayRegion(result, 0, 5, values);
+        return result;
+    });
 }
 
 JNIEXPORT jobjectArray JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_pollEvents(JNIEnv* env, jclass,
                                                             jstring sessionId) {
-    const char* id = env->GetStringUTFChars(sessionId, nullptr);
+    return guarded(env, [&]() -> jobjectArray {
+        const JniChars id(env, sessionId);
 
-    std::shared_ptr<EventQueue> queue;
-    {
-        std::lock_guard<std::mutex> lock(registry().mutex);
-        const auto it = registry().queues.find(id);
-        if (it != registry().queues.end()) {
-            queue = it->second;
+        std::shared_ptr<EventQueue> queue;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            const auto it = registry().queues.find(id.str());
+            if (it != registry().queues.end()) {
+                queue = it->second;
+            }
         }
-    }
 
-    std::vector<std::string> events;
-    if (queue) {
-        std::lock_guard<std::mutex> lock(queue->mutex);
-        events.assign(queue->items.begin(), queue->items.end());
-        queue->items.clear();
-    }
+        std::vector<std::string> events;
+        if (queue) {
+            std::lock_guard<std::mutex> lock(queue->mutex);
+            events.assign(queue->items.begin(), queue->items.end());
+            queue->items.clear();
+        }
 
-    env->ReleaseStringUTFChars(sessionId, id);
-
-    jclass stringClass = env->FindClass("java/lang/String");
-    jobjectArray result = env->NewObjectArray(static_cast<jsize>(events.size()), stringClass,
-                                              nullptr);
-    for (jsize i = 0; i < static_cast<jsize>(events.size()); ++i) {
-        jstring item = env->NewStringUTF(events[static_cast<size_t>(i)].c_str());
-        env->SetObjectArrayElement(result, i, item);
-        env->DeleteLocalRef(item);
-    }
-    env->DeleteLocalRef(stringClass);
-    return result;
+        jclass stringClass = env->FindClass("java/lang/String");
+        if (stringClass == nullptr) {
+            env->ExceptionClear();
+            return nullptr;
+        }
+        jobjectArray result = env->NewObjectArray(static_cast<jsize>(events.size()), stringClass,
+                                                  nullptr);
+        for (jsize i = 0; i < static_cast<jsize>(events.size()); ++i) {
+            jstring item = env->NewStringUTF(events[static_cast<size_t>(i)].c_str());
+            env->SetObjectArrayElement(result, i, item);
+            env->DeleteLocalRef(item);
+        }
+        env->DeleteLocalRef(stringClass);
+        return result;
+    });
 }
 
 JNIEXPORT void JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_nativeInit(JNIEnv* env, jclass clazz) {
-    if (g_protectClass) {
-        return;
-    }
-    g_protectClass = static_cast<jclass>(env->NewGlobalRef(clazz));
-    g_protectMethod = env->GetStaticMethodID(g_protectClass, "protectSocket", "(I)Z");
-    g_protectReadyMethod = env->GetStaticMethodID(g_protectClass, "socketProtectorReady", "()Z");
-    g_tunnelMethod = env->GetStaticMethodID(g_protectClass, "createTunnelInterface",
-                                            "(Ljava/lang/String;)I");
+    guarded(env, [&]() -> void {
+        if (g_protectClass) {
+            return;
+        }
+        g_protectClass = static_cast<jclass>(env->NewGlobalRef(clazz));
+        g_protectMethod = env->GetStaticMethodID(g_protectClass, "protectSocket", "(I)Z");
+        g_protectReadyMethod = env->GetStaticMethodID(g_protectClass, "socketProtectorReady", "()Z");
+        g_tunnelMethod = env->GetStaticMethodID(g_protectClass, "createTunnelInterface",
+                                                "(Ljava/lang/String;)I");
+    });
 }
 
 } // extern "C"

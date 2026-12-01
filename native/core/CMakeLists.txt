@@ -7,6 +7,7 @@ add_library(zae_core STATIC
     session.cpp
     session_manager.cpp
     config_validator.cpp
+    event_dispatcher.cpp
     tunnel_config.cpp
     mac_tun_adapter.cpp
     network_registry.cpp

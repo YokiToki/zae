@@ -44,3 +44,35 @@ target_compile_features(zae_tunnel_config_test PRIVATE cxx_std_20)
 target_link_libraries(zae_tunnel_config_test PRIVATE zae_openvpn3_flags)
 
 add_test(NAME tunnel_config COMMAND zae_tunnel_config_test)
+
+# --- Тест жизненного цикла сессии -------------------------------------------
+#
+# Тест проверяет остановку сессии из чужого потока, упорядоченную доставку
+# событий единым потоком и потокобезопасное чтение счётчиков.
+
+add_executable(zae_session_lifecycle_test
+    session_lifecycle_test.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../stress/resource_probe.cpp"
+)
+
+target_include_directories(zae_session_lifecycle_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../stress"
+)
+
+target_compile_features(zae_session_lifecycle_test PRIVATE cxx_std_20)
+
+find_package(Threads REQUIRED)
+target_link_libraries(zae_session_lifecycle_test PRIVATE
+    Threads::Threads
+    zae_core
+    zae_openvpn3_static
+)
+
+if(APPLE)
+    # libproc содержит proc_pidinfo(), которым считаются открытые
+    # файловые дескрипторы.
+    target_link_libraries(zae_session_lifecycle_test PRIVATE proc)
+endif()
+
+add_test(NAME session_lifecycle COMMAND zae_session_lifecycle_test)

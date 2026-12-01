@@ -104,6 +104,8 @@ CI.
 | Два параллельных туннеля, DNS и восстановление на macOS | `sudo tools/ovpn-test-server/tests/macos-parallel-check.sh` | ⚠️ требует прав root |
 | Сосуществование с другими клиентами OpenVPN на macOS | `sudo tools/ovpn-test-server/tests/macos-dns-conflict-check.sh` | ⚠️ требует прав root; проверяет уступку слота и сохранность чужих служебных ключей |
 | Перенос конфигурации ядра в платформенную форму | `ctest --test-dir native/build/macos-arm64 -R tunnel_config` | ✅ 30 проверок: адреса, маршруты, исключения, DNS, MTU, JSON |
+| Жизненный цикл сессии | `ctest --test-dir native/build/macos-arm64 -R session_lifecycle` | ✅ остановка из чужого потока и из подписки, упорядоченная доставка событий, отсутствие утечки дескрипторов |
+| Счётчики сессии | в составе теста `session_lifecycle` | ✅ байты, пакеты, длительность; чтение из четырёх потоков |
 | Сквозное подключение на Android (эмулятор) | `tools/ovpn-test-server/tests/android-fd-stress.sh <профиль> 1` | ✅ интерфейс `tun0` с адресом и DNS из push-опций ядра; после отключения интерфейс и маршруты сняты |
 | Утечка DNS на Android | подключение через `adb`, затем `adb shell ping -c 1 example.com` | ✅ без VPN имя разрешается, с VPN — не разрешается: запрос уходит на DNS туннеля, системный резолвер не используется |
 | Владение дескриптором тун-интерфейса на Android | `tools/ovpn-test-server/tests/android-fd-stress.sh <профиль> 100` | ✅ 100 циклов подключения и отключения: число дескрипторов не растёт, ошибок в журнале нет |
