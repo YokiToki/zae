@@ -553,6 +553,18 @@ else
     check "посторонний пользователь отвергнут" yes
 fi
 
+section "Состояние службы"
+# launchd хранит причину завершения последнего процесса службы: по ней
+# видно, чем именно закончился помощник.
+SERVICE_LABEL="system/io.github.yokitoki.zae"
+if launchctl print "${SERVICE_LABEL}" >/tmp/zae-e2e-service.log 2>&1; then
+    log "Состояние службы (${SERVICE_LABEL}):"
+    grep -E "state =|pid =|runs =|last exit|program =" \
+        /tmp/zae-e2e-service.log | sed 's/^/    /'
+else
+    log "Служба не зарегистрирована: ${SERVICE_LABEL}"
+fi
+
 section "Журнал помощника"
 # Журнал службы виден только root, а разбирать провал удобнее по нему.
 # Выгрузка идёт до удаления помощника: после удаления журнал остаётся,
