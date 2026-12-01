@@ -257,6 +257,25 @@ sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc state "${SESSION_ID}" \
 log "Сырой ответ помощника (${RAW_STATE}):"
 sed 's/^/    /' "${RAW_STATE}"
 
+# Помощник жив и сессия на месте? Если служба падала и поднялась заново,
+# сессий у неё уже нет, и все сведения о туннеле окажутся пустыми.
+if sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc ping --socket "${SOCKET}" \
+        >/dev/null 2>&1; then
+    check "помощник отвечает по IPC после подключения" yes
+else
+    check "помощник отвечает по IPC после подключения" no
+    log "    служба не отвечает: она упала или перезапустилась"
+fi
+
+SESSION_COUNT="$(sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc list \
+    --socket "${SOCKET}" 2>/dev/null | grep -m1 '^sessions=' | cut -d= -f2)"
+log "Сессий у помощника: ${SESSION_COUNT:-<не определено>}"
+if [ "${SESSION_COUNT}" = "1" ]; then
+    check "сессия сохранилась у помощника" yes
+else
+    check "сессия сохранилась у помощника" no
+fi
+
 TUN_IFACE="$(ipc_field "${SESSION_ID}" tunnelInterface)"
 TUN_ADDRESSES="$(ipc_field "${SESSION_ID}" tunnelAddresses)"
 TUN_DNS_SERVERS="$(ipc_field "${SESSION_ID}" tunnelDnsServers)"
