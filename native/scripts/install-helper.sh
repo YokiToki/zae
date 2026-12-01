@@ -136,17 +136,13 @@ build_helper() {
 # Готовит launchd-описание: подставляет идентификатор разрешённого пользователя.
 render_plist() {
     local uid_value="$1"
-    local target="${PLIST_PATH}"
 
-    if [[ "${DRY_RUN}" -eq 1 ]]; then
-        target="$(mktemp -t zae-plist)"
-    fi
+    # Подготовка идёт во временный файл: иначе источник и назначение
+    # при копировании совпали бы, и install отказался бы работать.
+    local target
+    target="$(mktemp -t zae-plist)"
 
     sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${TEMPLATE_PATH}" > "${target}"
-    if [[ "${DRY_RUN}" -eq 0 ]]; then
-        chown root:wheel "${target}"
-        chmod 0644 "${target}"
-    fi
     printf '%s' "${target}"
 }
 
