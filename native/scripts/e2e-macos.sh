@@ -566,8 +566,8 @@ elif [ -f "${HELPER_LOG}" ]; then
     cat "${HELPER_LOG}" >"${HELPER_LOG_COPY}" 2>/dev/null || true
 fi
 if [ -s "${HELPER_LOG_COPY}" ]; then
-    log "Последние записи журнала помощника (${HELPER_LOG_COPY}):"
-    tail -40 "${HELPER_LOG_COPY}" | sed 's/^/    /'
+    log "Подъёмы службы (с идентификаторами процессов):"
+    grep "IPC-сервер запущен" "${HELPER_LOG_COPY}" | sed 's/^/    /'
 
     # Сколько раз служба поднималась: перезапуск после падения или
     # аварийного завершения виден по повторной записи о запуске сервера.
@@ -576,6 +576,9 @@ if [ -s "${HELPER_LOG_COPY}" ]; then
     if [ "${STARTS}" -gt 1 ]; then
         log "    служба перезапускалась: сессии предыдущего экземпляра потеряны"
     fi
+
+    log "Последние записи журнала помощника (${HELPER_LOG_COPY}):"
+    tail -40 "${HELPER_LOG_COPY}" | sed 's/^/    /'
 else
     log "Журнал помощника недоступен: ${HELPER_LOG}"
 fi

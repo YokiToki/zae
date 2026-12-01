@@ -506,7 +506,8 @@ bool IpcServer::start(std::string& error) {
     impl_->stopping.store(false);
     impl_->running.store(true);
 
-    impl_->logger.info("IPC-сервер запущен, сокет: " + impl_->config.socketPath);
+    impl_->logger.info("IPC-сервер запущен, сокет: " + impl_->config.socketPath +
+                       ", pid: " + std::to_string(static_cast<long>(::getpid())));
     if (!impl_->config.allowedUid.has_value()) {
         impl_->logger.warn(
             "Ограничение по UID не настроено: подключаться может любой пользователь");
