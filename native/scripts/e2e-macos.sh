@@ -29,6 +29,9 @@ USERNAME="${ZAE_TEST_USER:-zae}"
 PASSWORD="${ZAE_TEST_PASS:-zae-test}"
 
 HELPER_BIN="${NATIVE_DIR}/build/macos-arm64/helper/zae-helper"
+# Установленный помощник — другой файл: процесс запускается из
+# /Library/PrivilegedHelperTools, и искать его нужно именно там.
+INSTALLED_HELPER="/Library/PrivilegedHelperTools/zae-helper"
 SOCKET="/var/run/zae/helper.sock"
 
 PASSED=0
@@ -201,7 +204,7 @@ else
 fi
 
 section "Аварийное завершение помощника"
-HELPER_PID="$(pgrep -f "${HELPER_BIN}" | head -1)"
+HELPER_PID="$(pgrep -f "${INSTALLED_HELPER}" | head -1)"
 if [ -n "${HELPER_PID}" ]; then
     kill -9 "${HELPER_PID}" 2>/dev/null
     check "помощник убит" yes
@@ -213,7 +216,7 @@ fi
 # приводить к восстановлению сетевого состояния при старте.
 RESTARTED=no
 for _ in $(seq 1 30); do
-    NEW_PID="$(pgrep -f "${HELPER_BIN}" | head -1)"
+    NEW_PID="$(pgrep -f "${INSTALLED_HELPER}" | head -1)"
     if [ -n "${NEW_PID}" ] && [ "${NEW_PID}" != "${HELPER_PID}" ]; then
         RESTARTED=yes
         break

@@ -101,15 +101,32 @@ resolve_target_user() {
 
 build_helper() {
     log "Сборка привилегированного помощника..."
-    if ! command -v cmake >/dev/null 2>&1; then
-        die "Не найден cmake. Установите его: brew install cmake ninja"
+
+    # Сборка выполняется от имени обычного пользователя. Под root артефакты
+    # в каталоге сборки достались бы root'у, и последующая сборка обычным
+    # пользователем падала бы с отказом в правах. Кроме того, у brew
+    # свой cmake, недоступный root'у по путям.
+    local runner=()
+    if [[ "$(id -u)" -eq 0 && -n "${SUDO_USER:-}" ]]; then
+        runner=(sudo -u "${SUDO_USER}" -H)
     fi
 
-    cmake --preset macos-arm64 --source "${NATIVE_DIR}" \
-          --build "${NATIVE_DIR}/build/macos-arm64" >/dev/null 2>&1 ||
-        cmake --preset macos-arm64 --source "${NATIVE_DIR}"
+    local cmake_bin
+    cmake_bin="$(command -v cmake || true)"
+    if [[ -z "${cmake_bin}" && -x /opt/homebrew/bin/cmake ]]; then
+        cmake_bin=/opt/homebrew/bin/cmake
+    fi
+    if [[ -z "${cmake_bin}" ]]; then
+        die "Не найден cmake. Установите его: brew install cmake"
+    fi
 
-    cmake --build "${NATIVE_DIR}/build/macos-arm64" --preset macos-arm64
+    # Пресет задаёт и исходный каталог, и каталог сборки, поэтому
+    # настраивать нужно из корня native.
+    ( cd "${NATIVE_DIR}" && "${runner[@]}" "${cmake_bin}" --preset macos-arm64 ) >/dev/null ||
+        die "Не удалось настроить сборку"
+
+    "${runner[@]}" "${cmake_bin}" --build "${NATIVE_DIR}/build/macos-arm64" >/dev/null ||
+        die "Не удалось собрать помощника"
 
     local built="${NATIVE_DIR}/build/macos-arm64/helper/zae-helper"
     [[ -f "${built}" ]] || die "Сборка не создала ${built}"
