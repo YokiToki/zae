@@ -195,6 +195,11 @@ for _ in $(seq 1 30); do
 done
 check "сокет помощника появился" "${SOCKET_READY}"
 
+# Идентификатор процесса помощника: по нему видно перезапуск службы.
+# Перезапуск означает падение: сессии предыдущего экземпляра теряются.
+HELPER_PID_AT_START="$(pgrep -f "${INSTALLED_HELPER}" | head -1)"
+log "Помощник запущен, pid: ${HELPER_PID_AT_START:-<не найден>}"
+
 section "Защищённый IPC"
 # Подключение из-под обычного пользователя: сокет доступен только ему.
 if sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc ping --socket "${SOCKET}" \
@@ -274,6 +279,17 @@ if [ "${SESSION_COUNT}" = "1" ]; then
     check "сессия сохранилась у помощника" yes
 else
     check "сессия сохранилась у помощника" no
+fi
+
+# Тот же процесс или новый? Смена идентификатора означает, что служба
+# упала и была поднята заново: сессии при этом теряются.
+HELPER_PID_NOW="$(pgrep -f "${INSTALLED_HELPER}" | head -1)"
+log "Помощник сейчас, pid: ${HELPER_PID_NOW:-<не найден>}"
+if [ -n "${HELPER_PID_NOW}" ] && [ "${HELPER_PID_NOW}" = "${HELPER_PID_AT_START}" ]; then
+    check "помощник не перезапускался" yes
+else
+    check "помощник не перезапускался" no
+    log "    служба упала и была поднята заново: сессии прежнего экземпляра потеряны"
 fi
 
 TUN_IFACE="$(ipc_field "${SESSION_ID}" tunnelInterface)"
