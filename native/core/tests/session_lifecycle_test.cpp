@@ -14,7 +14,9 @@
 #include "resource_probe.hpp"
 
 #include "zae/core/event_dispatcher.hpp"
+#include "zae/core/event_ring.hpp"
 #include "zae/core/session.hpp"
+#include "zae/core/session_token.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -283,6 +285,98 @@ void testNoDescriptorLeak() {
                                    " → " + std::to_string(after));
 }
 
+/// Проверяет, что снятие токена поколения закрывает обратные вызовы.
+///
+/// Токен используется на границе с платформой: пока сессия жива, вызов
+/// выполняется, а после остановки сессии токен снимается, и вызов
+/// ничего не делает. Именно это не даёт обратному вызову обратиться к
+/// уже снятой сессии.
+void testGenerationTokenBlocksCallbacks() {
+    std::printf("Токен поколения сессии\n");
+
+    auto token = std::make_shared<zae::core::SessionToken>(7);
+
+    int calls = 0;
+    const auto callback = [&]() {
+        if (token->isAlive()) {
+            ++calls;
+        }
+    };
+
+    callback();
+    check(calls == 1, "живая сессия: обратный вызов выполняется");
+
+    token->revoke();
+    callback();
+    check(calls == 1, "после снятия токена обратный вызов не выполняется");
+
+    check(!token->isAlive(), "токен помечен как недействительный");
+    check(!token->matches(7), "поколение снятого токена не подходит");
+    check(!token->matches(8), "чужое поколение не подходит");
+}
+
+/// Проверяет ограниченность буфера журнала и счётчик потерь.
+///
+/// Журнал ядра может быть очень шумным, а потребитель забирает его не
+/// каждый момент. Буфер обязан оставаться ограниченным, а потери —
+///
+/// учитываться, чтобы о них было известно.
+void testJournalRingIsBounded() {
+    std::printf("Кольцевой буфер журнала\n");
+
+    zae::core::EventRing<std::string> ring(8);
+
+    for (int i = 0; i < 1000; ++i) {
+        ring.push("запись " + std::to_string(i));
+    }
+
+    check(ring.size() == 8, "размер буфера ограничен ёмкостью: " +
+                                 std::to_string(ring.size()));
+    check(ring.dropped() == 992, "счётчик потерь учёл вытесненные записи: " +
+                                     std::to_string(ring.dropped()));
+
+    const auto items = ring.take();
+    check(items.size() == 8, "забираются все записи буфера");
+    check(!items.empty() && items.back() == "запись 999",
+          "остались самые новые записи");
+    check(ring.size() == 0, "буфер очищен после забора");
+
+    const auto again = ring.take();
+    check(again.empty(), "повторный забор пуст");
+}
+
+/// Проверяет, что журнал сессии ограничен и потери считаются.
+void testSessionJournalIsBounded() {
+    std::printf("Журнал сессии\n");
+
+    auto session = std::make_shared<zae::core::Session>("journal", "profile");
+    zae::core::SessionOptions options;
+    options.applySystemDns = false;
+
+    std::atomic<int> logs{0};
+    session->start("client\nremote 127.0.0.1 9\n",
+                   [&logs](const zae::core::SessionEvent& event) {
+                       if (event.kind == zae::core::SessionEvent::Kind::Log) {
+                           ++logs;
+                       }
+                   },
+                   options);
+
+    // Ждём первую запись журнала: ядро сообщает о неудаче подключения
+    // через несколько событий, и они приходят из потока ядра.
+    for (int i = 0; i < 100 && logs.load() == 0; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+
+    session->stop();
+
+    const auto entries = session->journalEntries();
+    check(!entries.empty(), "журнал сессии содержит записи: " +
+                                std::to_string(entries.size()));
+    check(session->journalEntries().empty(), "повторный забор журнала пуст");
+    check(session->droppedJournalEntries() == 0, "потерь в журнале не было");
+}
+
 } // namespace
 
 int main() {
@@ -293,6 +387,9 @@ int main() {
     testSessionStopFromSubscription();
     testStatsAreThreadSafe();
     testNoDescriptorLeak();
+    testGenerationTokenBlocksCallbacks();
+    testJournalRingIsBounded();
+    testSessionJournalIsBounded();
 
     if (failures == 0) {
         std::printf("Все проверки пройдены\n");

@@ -27,7 +27,6 @@
 #include <atomic>
 #include <cstdint>
 #include <chrono>
-#include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -39,7 +38,9 @@
 
 #include <unistd.h>
 
+#include "zae/core/event_ring.hpp"
 #include "zae/core/session_manager.hpp"
+#include "zae/core/session_token.hpp"
 #include "zae/core/tunnel_config.hpp"
 
 namespace jni {
@@ -51,10 +52,17 @@ namespace {
 
 constexpr char kLogTag[] = "zae-jni";
 
+/// Ёмкость очереди событий сессии.
+///
+/// События опрашиваются из Kotlin фоновой корутиной, которая может
+/// отставать. Неограниченная очередь тогда росла бы без предела, поэтому
+/// она ограничена: при переполнении вытесняется самая старая запись, а
+/// число потерь сообщается отдельно.
+constexpr std::size_t kEventQueueCapacity = 512;
+
 /// Очередь событий сессии, опрашиваемая из Kotlin.
 struct EventQueue {
-    std::mutex mutex;
-    std::deque<std::string> items;
+    zae::core::EventRing<std::string> items{kEventQueueCapacity};
 };
 
 /// Реестр сессий и их очередей событий.
@@ -62,6 +70,15 @@ struct Registry {
     std::mutex mutex;
     zae::core::SessionManager manager;
     std::map<std::string, std::shared_ptr<EventQueue>> queues;
+
+    /// Токены поколений сессий.
+    ///
+    /// Токен снимается до остановки сессии: обратные вызовы, которые ещё
+    /// летят из потока ядра, после этого не обращаются к платформе.
+    std::map<std::string, zae::core::SessionTokenRef> tokens;
+
+    /// Счётчик поколений.
+    std::uint64_t nextGeneration = 1;
 };
 
 Registry& registry() {
@@ -109,6 +126,21 @@ std::string encodeEvent(const zae::core::SessionEvent& event) {
     result += '|';
     result += event.message;
     return result;
+}
+
+/// Создаёт токен поколения сессии.
+zae::core::SessionTokenRef newToken() {
+    std::lock_guard<std::mutex> lock(registry().mutex);
+    auto token = std::make_shared<zae::core::SessionToken>(registry().nextGeneration++);
+    return token;
+}
+
+/// Проверяет, что сессия ещё существует.
+///
+/// Вызывается обратными вызовами перед обращением к JVM: после остановки
+/// сессии токен снят, и вызов возвращает false.
+bool tokenAlive(const zae::core::SessionTokenRef& token) {
+    return token && token->isAlive();
 }
 
 /// Пишет строку в системный журнал Android.
@@ -174,14 +206,25 @@ bool protectSocket(int fd) {
 /// просит Kotlin собрать интерфейс через VpnService.Builder.
 class AndroidTunProvider final : public zae::core::TunProvider {
   public:
-    explicit AndroidTunProvider(std::shared_ptr<std::atomic<int>> transportSocket)
-        : transportSocket_(std::move(transportSocket)) {}
+    AndroidTunProvider(std::shared_ptr<std::atomic<int>> transportSocket,
+                       zae::core::SessionTokenRef token)
+        : transportSocket_(std::move(transportSocket)), token_(std::move(token)) {}
 
     /// Создаёт интерфейс по конфигурации, разобранной ядром.
     ///
     /// Возвращает дескриптор интерфейса или -1 при ошибке; в error записывается
     /// описание причины.
     int establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) override {
+        if (!tokenAlive(token_)) {
+            // Сессия остановлена, пока ядро разбирало push-опции: создавать
+            // интерфейс уже не нужно, а обращение к платформе было бы
+            // обращением к уже снятой сессии.
+            if (error) {
+                *error = "сессия остановлена до создания тун-интерфейса";
+            }
+            return -1;
+        }
+
         zae::core::EffectiveTunnelConfig config;
         if (!zae::core::effectiveTunnelConfig(capture, config, error)) {
             return -1;
@@ -199,7 +242,7 @@ class AndroidTunProvider final : public zae::core::TunProvider {
         // защита могла не сработать. Повторяем её сейчас, когда интерфейс
         // существует. Без этого пакеты сервера ушли бы в собственный туннель.
         const int transport = transportSocket_ ? transportSocket_->load() : -1;
-        if (transport >= 0) {
+        if (transport >= 0 && tokenAlive(token_)) {
             if (!protectSocket(transport)) {
                 ::close(fd);
                 if (error) {
@@ -223,6 +266,13 @@ class AndroidTunProvider final : public zae::core::TunProvider {
   private:
     /// Просит Kotlin создать интерфейс по конфигурации в JSON.
     int createInterface(const std::string& json, std::string* error) {
+        if (!tokenAlive(token_)) {
+            if (error) {
+                *error = "сессия остановлена: тун-интерфейс не создаётся";
+            }
+            return -1;
+        }
+
         if (!g_protectClass || !g_tunnelMethod) {
             if (error) {
                 *error = "платформенный слой Android не инициализирован";
@@ -269,6 +319,10 @@ class AndroidTunProvider final : public zae::core::TunProvider {
 
     /// Дескриптор транспортного сокета текущей сессии.
     std::shared_ptr<std::atomic<int>> transportSocket_;
+
+    /// Токен поколения сессии: после снятия токена обращения к платформе
+    /// запрещены.
+    zae::core::SessionTokenRef token_;
 };
 
 } // namespace
@@ -371,6 +425,11 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclas
 
         auto queue = std::make_shared<EventQueue>();
 
+        // Токен поколения сессии: обратные вызовы ядра проверяют его перед
+        // обращением к платформе, поэтому после остановки сессии они
+        // ничего не делают.
+        auto token = newToken();
+
         // Дескриптор транспортного сокета, который ядро попросит защитить.
         auto transportSocket = std::make_shared<std::atomic<int>>(-1);
 
@@ -386,9 +445,15 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclas
         // после старта сервиса защита может ещё не работать. Делаем несколько
         // попыток с паузой; если защита так и не удалась, соединение падает —
         // незащищённый сокет ушёл бы в свой туннель.
-        options.protect = [transportSocket](int fd, const std::string& remote, bool ipv6) -> bool {
+        options.protect = [transportSocket, token](int fd, const std::string& remote,
+                                                   bool ipv6) -> bool {
             (void)remote;
             (void)ipv6;
+
+            if (!tokenAlive(token)) {
+                // Сессия остановлена: защищать сокет уже нечего.
+                return false;
+            }
 
             transportSocket->store(fd);
 
@@ -404,19 +469,23 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclas
         };
 
         // Интерфейс создаёт платформенный слой по конфигурации ядра.
-        options.tun = std::make_shared<AndroidTunProvider>(transportSocket);
+        options.tun = std::make_shared<AndroidTunProvider>(transportSocket, token);
 
         std::string id;
         {
             std::lock_guard<std::mutex> lock(registry().mutex);
             id = registry().manager.createSession(
                 profile.str(), configuration.str(),
-                [queue](const zae::core::SessionEvent& event) {
-                    std::lock_guard<std::mutex> lock(queue->mutex);
-                    queue->items.push_back(encodeEvent(event));
+                [queue, token](const zae::core::SessionEvent& event) {
+                    if (!tokenAlive(token)) {
+                        // Сессия остановлена: события больше не интересуют.
+                        return;
+                    }
+                    queue->items.push(encodeEvent(event));
                 },
                 std::move(options));
             registry().queues.emplace(id, queue);
+            registry().tokens.emplace(id, token);
         }
 
         return env->NewStringUTF(id.c_str());
@@ -428,9 +497,22 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_stopSession(JNIEnv* env, jclass,
                                                              jstring sessionId) {
     guarded(env, [&]() -> void {
         const JniChars id(env, sessionId);
-        std::lock_guard<std::mutex> lock(registry().mutex);
+
+        // Токен снимается до остановки сессии: обратные вызовы, которые ещё
+        // летят из потока ядра, после этого не обращаются к платформе.
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            const auto it = registry().tokens.find(id.str());
+            if (it != registry().tokens.end()) {
+                it->second->revoke();
+                registry().tokens.erase(it);
+            }
+            registry().queues.erase(id.str());
+        }
+
+        // Остановка блокируется до завершения потока подключения, поэтому
+        // выполняется вне мьютека реестра.
         registry().manager.stopSession(id.str());
-        registry().queues.erase(id.str());
     });
 }
 
@@ -558,9 +640,7 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_pollEvents(JNIEnv* env, jclass,
 
         std::vector<std::string> events;
         if (queue) {
-            std::lock_guard<std::mutex> lock(queue->mutex);
-            events.assign(queue->items.begin(), queue->items.end());
-            queue->items.clear();
+            events = queue->items.take();
         }
 
         jclass stringClass = env->FindClass("java/lang/String");
@@ -577,6 +657,25 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_pollEvents(JNIEnv* env, jclass,
         }
         env->DeleteLocalRef(stringClass);
         return result;
+    });
+}
+
+JNIEXPORT jlong JNICALL
+Java_io_github_yokitoki_zae_tv_native_ZaeNative_droppedEvents(JNIEnv* env, jclass,
+                                                              jstring sessionId) {
+    return guarded(env, [&]() -> jlong {
+        const JniChars id(env, sessionId);
+
+        std::shared_ptr<EventQueue> queue;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            const auto it = registry().queues.find(id.str());
+            if (it != registry().queues.end()) {
+                queue = it->second;
+            }
+        }
+
+        return static_cast<jlong>(queue ? queue->items.dropped() : 0);
     });
 }
 

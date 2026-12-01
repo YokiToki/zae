@@ -25,6 +25,7 @@
 #include "zae/core/session.hpp"
 #include "zae/core/config_validator.hpp"
 #include "zae/core/event_dispatcher.hpp"
+#include "zae/core/event_ring.hpp"
 
 #include <openvpn/common/base64.hpp>
 #include <openvpn/common/platform.hpp>
@@ -42,6 +43,13 @@
 
 namespace zae::core {
 namespace {
+
+/// Ёмкость буфера журнала сессии.
+///
+/// Журнал ядра за минуту может накопить тысячи строк, а потребитель
+/// забирает их пачками. 512 записей хватает для показа в интерфейсе и
+/// одновременно ограничивают память сессии.
+constexpr std::size_t kJournalCapacity = 512;
 
 /// Учётные данные, подготовленные для передачи ядру.
 struct PendingCreds {
@@ -529,7 +537,20 @@ struct Session::Impl : public std::enable_shared_from_this<Session::Impl> {
     /// Признак того, что пользователь отменил текущий запрос ввода.
     bool authCancelled = false;
 
+    /// Ограниченный буфер журнала сессии.
+    ///
+    /// Журнал ядра может быть очень шумным, а потребитель забирает его не
+    /// каждый момент. Буфер ограничен, поэтому расход памяти не растёт
+    /// вместе с журналом; число вытесненных записей считается отдельно.
+    EventRing<std::string> journal{kJournalCapacity};
+
     void emit(const SessionEvent& event) {
+        if (event.kind == SessionEvent::Kind::Log) {
+            // Журнал накапливается в ограниченном буфере: журнал ядра может
+            // быть очень шумным, а неограниченный буфер рос бы вместе с ним.
+            // Потерянные записи считаются, чтобы о потере было известно.
+            journal.push(event.message);
+        }
         if (dispatcher) {
             dispatcher->post(event);
         }
@@ -985,6 +1006,14 @@ TrafficStats Session::stats() const noexcept {
 
 int Session::authAttempts() const noexcept {
     return impl_->authAttempts.load();
+}
+
+std::vector<std::string> Session::journalEntries() {
+    return impl_->journal.take();
+}
+
+std::uint64_t Session::droppedJournalEntries() const noexcept {
+    return impl_->journal.dropped();
 }
 
 void Session::provideCredentials(const std::string& username, const std::string& password) {
