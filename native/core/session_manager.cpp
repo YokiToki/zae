@@ -27,11 +27,23 @@ struct SessionManager::Impl {
     /// владельцем становится основное соединение (то, что перенаправляет
     /// трафик по умолчанию), а при его отсутствии — первое активное.
     std::string dnsOwnerId;
+    /// Есть ли в системе один общий слот системного DNS.
+    ///
+    /// На macOS слот один на всю систему, поэтому DNS применяет только
+    /// один туннель. На Android DNS задаётся каждому VPN-интерфейсу
+    /// отдельно, и общий слот не нужен: адреса DNS каждого туннеля
+    /// применяются его собственным адаптером.
+    bool globalDnsSlot = true;
     std::atomic<std::uint64_t> counter{0};
 };
 
 SessionManager::SessionManager()
     : impl_(std::make_unique<Impl>()) {
+}
+
+void SessionManager::setGlobalDnsSlot(bool global) {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->globalDnsSlot = global;
 }
 
 SessionManager::~SessionManager() {
@@ -124,7 +136,11 @@ std::string SessionManager::createSession(const std::string& profileId,
             return it != impl_->routePlans.end() && it->second.fullTunnel;
         }();
 
-        if (impl_->dnsOwnerId.empty() || (plan.fullTunnel && !ownerIsFullTunnel)) {
+        if (!impl_->globalDnsSlot) {
+            // Общего слота DNS в системе нет: каждое соединение применяет
+            // свои адреса DNS собственным адаптером.
+            options.applySystemDns = true;
+        } else if (impl_->dnsOwnerId.empty() || (plan.fullTunnel && !ownerIsFullTunnel)) {
             impl_->dnsOwnerId = id;
             options.applySystemDns = true;
         } else {

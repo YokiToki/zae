@@ -386,6 +386,14 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
         return capture_->tun_builder_set_session_name(name);
     }
 
+    bool tun_builder_set_allow_family(int af, bool allow) override {
+        return capture_->tun_builder_set_allow_family(af, allow);
+    }
+
+    bool tun_builder_set_allow_local_dns(bool allow) override {
+        return capture_->tun_builder_set_allow_local_dns(allow);
+    }
+
     bool tun_builder_persist() override { return false; }
 
     int tun_builder_establish() override {

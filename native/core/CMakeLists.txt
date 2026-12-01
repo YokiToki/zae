@@ -7,7 +7,10 @@ add_library(zae_core STATIC
     session.cpp
     session_manager.cpp
     config_validator.cpp
+    tunnel_config.cpp
     mac_tun_adapter.cpp
+    network_registry.cpp
+    mac_network_backend.cpp
 )
 
 target_include_directories(zae_core PUBLIC
@@ -216,3 +219,7 @@ target_link_libraries(zae_smoke_test PRIVATE
 
 enable_testing()
 add_test(NAME native_smoke COMMAND zae_smoke_test)
+
+# --- Тесты реестра сетевого состояния ---------------------------------------
+
+add_subdirectory(tests)
