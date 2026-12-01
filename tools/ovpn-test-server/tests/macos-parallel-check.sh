@@ -174,6 +174,7 @@ fi
 # Раньше здесь проверка прерывала выполнение. Теперь это не нужно: ZAE
 # спроектирован так, чтобы не конфликтовать с другими клиентами, и
 # проверка ниже убеждается в этом на живой системе.
+CONFLICT_LIST=()
 conflicting_clients() {
   pgrep -f 'ovpnagent' >/dev/null 2>&1 && echo "ovpnagent (OpenVPN Connect)"
   pgrep -f 'OpenVPN Connect.app' >/dev/null 2>&1 && echo "OpenVPN Connect"
@@ -181,10 +182,16 @@ conflicting_clients() {
   return 0
 }
 
-CONFLICTS="$(conflicting_clients)"
-if [[ -n "${CONFLICTS}" ]]; then
+# Каждый клиент — отдельная строка. Разбор построчный: название может
+# содержать пробелы, и разбиение его на слова ломало бы вывод.
+while IFS= read -r client; do
+  [[ -n "${client}" ]] || continue
+  CONFLICT_LIST+=("${client}")
+done < <(conflicting_clients)
+
+if [[ "${#CONFLICT_LIST[@]}" -gt 0 ]]; then
   echo "Замечание: в системе работают другие VPN-клиенты:" >&2
-  printf '  %s\n' ${CONFLICTS} >&2
+  printf '  %s\n' "${CONFLICT_LIST[@]}" >&2
   echo "Проверка убедится, что ZAE не вмешивается в их настройки." >&2
 fi
 
@@ -338,25 +345,26 @@ ACTIVE_LOG="${LOG_DIR}/parallel.log"
 
 echo "Сценарий 6.2: два одновременных соединения"
 
-# Число подключённых соединений — без вывода в поток.
+# Число подключённых соединений.
 #
-# Функция ничего не печатает: её вызывает ожидание подключения, которое
-# повторяет проверку каждые полсекунды. Печать счётчика засоряла бы вывод
-# проверки числами.
-connected_count() {
-  grep -c '\] состояние=2 ' "${ACTIVE_LOG}" 2>/dev/null || true
+# Результат кладётся в CONNECTED_COUNT, а не печатается: функцию вызывает
+# ожидание подключения, которое повторяет проверку каждые полсекунды, и
+# печать счётчика засоряла бы вывод проверки числами.
+CONNECTED_COUNT=0
+count_connected() {
+  CONNECTED_COUNT=$(grep -c '\] состояние=2 ' "${ACTIVE_LOG}" 2>/dev/null || true)
 }
 
 # Оба соединения подключены.
 both_connected() {
-  local count
-  count="$(connected_count)"
-  [[ "${count}" -ge 2 ]]
+  count_connected
+  [[ "${CONNECTED_COUNT}" -ge 2 ]]
 }
 
-# Число подключённых соединений — с выводом, для проверки результата.
-connected_count_echo() {
-  connected_count
+# Хотя бы одно соединение подключено.
+any_connected() {
+  count_connected
+  [[ "${CONNECTED_COUNT}" -ge 1 ]]
 }
 
 if ! wait_for 45 both_connected; then
@@ -383,7 +391,7 @@ else
   fail "ожидалось два новых интерфейса utun, найдено ${NEW_COUNT}"
 fi
 
-CONNECTED="$(connected_count_echo)"
+CONNECTED="${CONNECTED_COUNT}"
 if [[ "${CONNECTED}" -ge 2 ]]; then
   pass "оба соединения подключены одновременно"
 else
@@ -545,7 +553,7 @@ exec 3<> "${FIFO}"
 HELPER_PID=$!
 ACTIVE_LOG="${LOG_DIR}/parallel-crash.log"
 
-if ! wait_for 45 connected_count; then
+if ! wait_for 45 any_connected; then
   fail "соединения не поднялись перед аварийным завершением"
   tail -20 "${LOG_DIR}/parallel-crash.log" | sed 's/^/       /'
   kill -9 "${HELPER_PID}" 2>/dev/null || true
