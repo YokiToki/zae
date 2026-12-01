@@ -1,5 +1,16 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Описание привилегированного помощника ZAE.
+
+    Файл является шаблоном: установщик (native/scripts/install-helper.sh)
+    подставляет __ZAE_ALLOWED_UID__ — идентификатор пользователя, которому
+    выдано разрешение работать с помощником. Готовый файл устанавливается в
+    /Library/LaunchDaemons/io.github.yokitoki.zae.plist.
+
+    Сокет здесь намеренно не объявлен: launchd создал бы его сам, а помощник
+    создаёт сокет сам и передаёт его владение разрешённому пользователю.
+-->
 <plist version="1.0">
 <dict>
     <key>Label</key>
@@ -11,17 +22,34 @@
         <string>--daemon</string>
     </array>
 
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!--
+            Идентификатор пользователя, которому разрешено работать с
+            помощником. Пустое значение означает, что ограничение не
+            настроено: помощник работает от root, и это небезопасно, поэтому
+            установщик всегда подставляет значение.
+        -->
+        <key>ZAE_ALLOWED_UID</key>
+        <string>__ZAE_ALLOWED_UID__</string>
+    </dict>
+
+    <!-- Запуск при загрузке системы и автоматический перезапуск после сбоя. -->
     <key>RunAtLoad</key>
     <true/>
 
     <key>KeepAlive</key>
     <true/>
 
-    <key>ProcessType</key>
-    <string>Interactive</string>
+    <!--
+        Пауза между перезапусками: без неё аварийный цикл запускал бы
+        помощник сотни раз в секунду и забил журнал.
+    -->
+    <key>ThrottleInterval</key>
+    <integer>10</integer>
 
-    <key>SocketPath</key>
-    <string>/var/run/zae/helper.sock</string>
+    <key>ProcessType</key>
+    <string>Background</string>
 
     <key>UMask</key>
     <integer>0077</integer>

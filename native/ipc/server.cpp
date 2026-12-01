@@ -138,6 +138,16 @@ struct IpcServer::Impl {
             logger.warn("Подключение отклонено: uid=" + uidToString(uid) +
                         " не имеет разрешения на доступ к помощнику");
             audit->record("ipc-connect", "rejected", "uid не имеет разрешения", uid);
+            {
+                // Ответ с причиной: приложение покажет пользователю
+                // понятное сообщение, а не «помощник недоступен».
+                // Данных сессии при этом не передаётся.
+                FrameTransport transport(fd, config.maxFrameBodySize);
+                std::uint32_t sequence = 0;
+                sendError(transport, sequence, ErrorCode::Unauthorized,
+                          "Подключение отклонено: пользователь не имеет разрешения "
+                          "на работу с помощником");
+            }
             ::close(fd);
             activeConnections.fetch_sub(1);
             return;
@@ -444,7 +454,11 @@ bool IpcServer::start(std::string& error) {
         return true;
     }
 
-    if (!createListeningSocket(impl_->config.socketPath, impl_->listenFd, error)) {
+    // Сокет передаётся пользователю, которому выдано разрешение:
+    // помощник работает от root, а приложение — от обычного пользователя.
+    const uid_t ownerUid = impl_->config.socketOwnerUid.value_or(
+        impl_->config.allowedUid.value_or(0));
+    if (!createListeningSocket(impl_->config.socketPath, impl_->listenFd, error, ownerUid)) {
         return false;
     }
 

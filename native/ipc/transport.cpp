@@ -63,7 +63,10 @@ bool queryPeerCredentials(int fd, PeerCredentials& credentials) {
 #endif
 }
 
-bool createListeningSocket(const std::string& path, int& fd, std::string& error) {
+bool createListeningSocket(const std::string& path,
+                           int& fd,
+                           std::string& error,
+                           uid_t ownerUid) {
     ignoreSigpipe();
 
     sockaddr_un address {};
@@ -90,6 +93,26 @@ bool createListeningSocket(const std::string& path, int& fd, std::string& error)
     // Сокет доступен только владельцу: подключаться может приложение
     // того же пользователя, которому выдано разрешение.
     ::chmod(path.c_str(), 0600);
+
+    if (ownerUid != 0) {
+        // Помощник работает от root, а приложение — от обычного
+        // пользователя: без передачи владения сокетом приложение не
+        // сможет подключиться. Права остаются 0600, поэтому
+        // подключиться может только этот пользователь.
+        struct stat owner {};
+        const bool known = ::stat(path.c_str(), &owner) == 0;
+        if (!known || owner.st_uid != ownerUid) {
+            if (::chown(path.c_str(), ownerUid, 0) != 0) {
+                error = std::string("Не удалось передать сокет пользователю ") +
+                        std::to_string(static_cast<unsigned long long>(ownerUid)) + ": " +
+                        std::strerror(errno);
+                ::close(fd);
+                fd = -1;
+                ::unlink(path.c_str());
+                return false;
+            }
+        }
+    }
 
     if (::listen(fd, 64) != 0) {
         error = std::string("Не удалось начать прослушивание сокета: ") + std::strerror(errno);

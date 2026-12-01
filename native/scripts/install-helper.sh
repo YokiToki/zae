@@ -9,10 +9,17 @@
 # Требования: macOS 13+, Apple Silicon, права root, наличие launchctl.
 #
 # Использование:
-#   sudo native/scripts/install-helper.sh              # сборка и установка
-#   sudo native/scripts/install-helper.sh --no-build   # только установка
-#   sudo native/scripts/install-helper.sh --uninstall  # удаление
-#   sudo native/scripts/install-helper.sh --status     # состояние
+#   sudo native/scripts/install-helper.sh                    # сборка и установка
+#   sudo native/scripts/install-helper.sh --no-build         # только установка
+#   sudo native/scripts/install-helper.sh --user alice       # разрешить другого пользователя
+#   sudo native/scripts/install-helper.sh --uninstall        # удаление
+#   sudo native/scripts/install-helper.sh --status           # состояние
+#   native/scripts/install-helper.sh --dry-run               # показать действия (без root)
+#
+# Установка фиксирует идентификатор пользователя, которому разрешено
+# работать с помощником. Помощник работает от root, поэтому проверка
+# подключившегося процесса обязательна: без неё любой локальный пользователь
+# получил бы возможность менять маршруты и DNS системы.
 
 set -euo pipefail
 
@@ -21,7 +28,9 @@ readonly HELPER_PATH="/Library/PrivilegedHelperTools/zae-helper"
 readonly PLIST_PATH="/Library/LaunchDaemons/${LABEL}.plist"
 readonly RUNTIME_DIR="/var/run/zae"
 readonly SOCKET_PATH="${RUNTIME_DIR}/helper.sock"
+readonly UID_PATH="${RUNTIME_DIR}/allowed-uid"
 readonly LOG_PATH="/var/log/zae-helper.log"
+readonly TEMPLATE_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/helper/${LABEL}.plist"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -30,6 +39,9 @@ readonly SOURCE_DIR="$(cd "${NATIVE_DIR}/.." && pwd)"
 
 DO_BUILD=1
 ACTION="install"
+DRY_RUN=0
+ALLOWED_USER=""
+ASSUME_YES=0
 
 log() {
     printf '[zae] %s\n' "$*"
@@ -40,7 +52,19 @@ die() {
     exit 1
 }
 
+# Выводит команду и, если это не пробный запуск, выполняет её.
+run() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   %s\n' "$*"
+        return 0
+    fi
+    "$@"
+}
+
 require_root() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        return 0
+    fi
     if [[ "${EUID}" -ne 0 ]]; then
         die "Требуются права root. Запустите через sudo."
     fi
@@ -50,6 +74,29 @@ require_macos() {
     if [[ "$(uname -s)" != "Darwin" ]]; then
         die "Скрипт предназначен только для macOS."
     fi
+}
+
+# Определяет пользователя, которому выдаётся разрешение.
+#
+# Порядок: явный --user, потом пользователь, который вызвал sudo, потом
+# владелец текущего каталога. Последний вариант нужен для установки из
+# сессии без sudo, где SUDO_USER пуст.
+resolve_target_user() {
+    local candidate="${ALLOWED_USER}"
+
+    if [[ -z "${candidate}" && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+        candidate="${SUDO_USER}"
+    fi
+
+    if [[ -z "${candidate}" ]]; then
+        candidate="$(id -un)"
+    fi
+
+    if ! id "${candidate}" >/dev/null 2>&1; then
+        die "Пользователь не найден: ${candidate}"
+    fi
+
+    printf '%s' "${candidate}"
 }
 
 build_helper() {
@@ -69,6 +116,23 @@ build_helper() {
     log "Собрано: ${built}"
 }
 
+# Готовит launchd-описание: подставляет идентификатор разрешённого пользователя.
+render_plist() {
+    local uid_value="$1"
+    local target="${PLIST_PATH}"
+
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        target="$(mktemp -t zae-plist)"
+    fi
+
+    sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${TEMPLATE_PATH}" > "${target}"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        chown root:wheel "${target}"
+        chmod 0644 "${target}"
+    fi
+    printf '%s' "${target}"
+}
+
 install_helper() {
     local built="${NATIVE_DIR}/build/macos-arm64/helper/zae-helper"
 
@@ -76,44 +140,206 @@ install_helper() {
         die "Не найден собранный помощник: ${built}. Запустите скрипт без --no-build."
     fi
 
+    local target_user
+    target_user="$(resolve_target_user)"
+    local target_uid
+    target_uid="$(id -u "${target_user}")"
+
+    log "Разрешённый пользователь: ${target_user} (uid=${target_uid})"
+
     log "Остановка ранее установленного помощника..."
-    uninstall_helper 2>/dev/null || true
+    stop_service
+
+    log "Восстановление сетевого состояния от предыдущей установки..."
+    restore_network_state
 
     log "Установка бинарника в ${HELPER_PATH}..."
-    install -o root -g wheel -m 0755 "${built}" "${HELPER_PATH}"
-
-    log "Установка launchd-описания в ${PLIST_PATH}..."
-    install -o root -g wheel -m 0644 \
-        "${NATIVE_DIR}/helper/${LABEL}.plist" "${PLIST_PATH}"
+    run install -o root -g wheel -m 0755 "${built}" "${HELPER_PATH}"
 
     log "Создание каталога ${RUNTIME_DIR}..."
-    install -d -o root -g wheel -m 0755 "${RUNTIME_DIR}"
+    run install -d -o root -g wheel -m 0755 "${RUNTIME_DIR}"
+
+    log "Фиксация идентификатора пользователя в ${UID_PATH}..."
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        printf '%s\n' "${target_uid}" > "${UID_PATH}"
+        chown root:wheel "${UID_PATH}"
+        chmod 0644 "${UID_PATH}"
+    else
+        printf '[zae]   %s\n' "printf '%s\\n' ${target_uid} > ${UID_PATH}"
+    fi
+
+    log "Подготовка launchd-описания..."
+    local rendered
+    rendered="$(render_plist "${target_uid}")"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        install -o root -g wheel -m 0644 "${rendered}" "${PLIST_PATH}"
+        rm -f "${rendered}"
+    else
+        printf '[zae]   %s\n' "install -o root -g wheel -m 0644 ${rendered} ${PLIST_PATH}"
+        rm -f "${rendered}"
+    fi
 
     log "Создание файла журнала ${LOG_PATH}..."
-    touch "${LOG_PATH}"
-    chown root:wheel "${LOG_PATH}"
-    chmod 0640 "${LOG_PATH}"
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        touch "${LOG_PATH}"
+        chown root:wheel "${LOG_PATH}"
+        chmod 0640 "${LOG_PATH}"
+    fi
 
     log "Загрузка демона в launchd..."
-    launchctl bootstrap system "${PLIST_PATH}" ||
-        launchctl load -w "${PLIST_PATH}"
+    load_service
+
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        verify_installation "${target_user}" "${target_uid}"
+    fi
+}
+
+# Останавливает службу, если она загружена.
+stop_service() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   launchctl bootout system/%s\n' "${LABEL}"
+        return 0
+    fi
+    launchctl bootout "system/${LABEL}" 2>/dev/null || true
+}
+
+# Загружает службу в системный домен launchd.
+load_service() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   launchctl bootstrap system %s\n' "${PLIST_PATH}"
+        return 0
+    fi
+    if launchctl bootstrap system "${PLIST_PATH}" 2>/dev/null; then
+        return 0
+    fi
+    # Старые версии macOS и уже загруженная служба: запасной путь.
+    launchctl load -w "${PLIST_PATH}"
+}
+
+# Возвращает сетевое состояние к исходному.
+#
+# Помощник мог остаться с изменёнными DNS после аварийного завершения.
+# Восстановление обязательно: система не должна остаться без рабочего DNS.
+restore_network_state() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   %s --restore-dns\n' "${HELPER_PATH}"
+        return 0
+    fi
+    if [[ -x "${HELPER_PATH}" ]]; then
+        "${HELPER_PATH}" --restore-dns || true
+    fi
+}
+
+# Проверяет результат установки.
+verify_installation() {
+    local target_user="$1"
+    local target_uid="$2"
+
+    log "Проверка прав каталога ${RUNTIME_DIR}..."
+    local permissions
+    permissions="$(ls -ld "${RUNTIME_DIR}")"
+    printf '[zae]   %s\n' "${permissions}"
+    # Группа и другие не должны иметь права на запись: иначе сокет
+    # можно было бы подменить постороннему процессу.
+    local mode="${permissions:0:10}"
+    local group_mode="${mode:4:3}"
+    local other_mode="${mode:7:3}"
+    if [[ "${group_mode}" == *w* || "${other_mode}" == *w* ]]; then
+        die "У каталога ${RUNTIME_DIR} есть права на запись для группы или других: ${mode}"
+    fi
+
+    log "Проверка загрузки службы..."
+    if ! launchctl print "system/${LABEL}" >/dev/null 2>&1; then
+        die "Служба не зарегистрирована в launchd"
+    fi
+
+    log "Ожидание сокета ${SOCKET_PATH}..."
+    local waited=0
+    while [[ "${waited}" -lt 15 ]]; do
+        if [[ -S "${SOCKET_PATH}" ]]; then
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
+    if [[ ! -S "${SOCKET_PATH}" ]]; then
+        die "Помощник не создал сокет ${SOCKET_PATH}. Журнал: ${LOG_PATH}"
+    fi
+
+    log "Проверка владельца сокета..."
+    local owner
+    owner="$(stat -f '%Su' "${SOCKET_PATH}")"
+    printf '[zae]   владелец сокета: %s (ожидался %s)\n' "${owner}" "${target_user}"
+    if [[ "${owner}" != "${target_user}" ]]; then
+        die "Сокет принадлежит ${owner}, а не ${target_user}"
+    fi
+
+    local socket_permissions
+    socket_permissions="$(stat -f '%Sp' "${SOCKET_PATH}")"
+    printf '[zae]   права сокета: %s\n' "${socket_permissions}"
+    if [[ "${socket_permissions}" != "600" ]]; then
+        die "Неверные права на сокет: ${socket_permissions} (ожидалось 600)"
+    fi
+
+    log "Проверка ограничения по идентификатору пользователя..."
+    local allowed
+    allowed="$(tr -d '[:space:]' < "${UID_PATH}")"
+    if [[ "${allowed}" != "${target_uid}" ]]; then
+        die "В ${UID_PATH} записан ${allowed}, а ожидался ${target_uid}"
+    fi
 
     log "Готово. Состояние:"
-    launchctl print "system/${LABEL}" 2>/dev/null | sed 's/^/[zae]   /' || true
+    launchctl print "system/${LABEL}" 2>/dev/null | sed 's/^/[zae]   /' | head -20 || true
 }
 
 uninstall_helper() {
-    log "Выгрузка демона из launchd..."
-    launchctl bootout "system/${LABEL}" 2>/dev/null || true
+    local target_user
+    target_user="$(resolve_target_user)"
+
+    if [[ "${ASSUME_YES}" -eq 0 && "${DRY_RUN}" -eq 0 ]]; then
+        printf '[zae] Удаление помощника вернёт маршруты и DNS к исходному состоянию.\n'
+        printf '[zae] Введите имя пользователя %s для подтверждения: ' "${target_user}"
+        local answer=""
+        read -r answer
+        if [[ "${answer}" != "${target_user}" ]]; then
+            die "Подтверждение не получено: удаление отменено."
+        fi
+    fi
+
+    log "Восстановление сетевого состояния..."
+    restore_network_state
+
+    log "Остановка службы..."
+    stop_service
+
+    log "Ожидание завершения службы..."
+    local waited=0
+    while [[ "${waited}" -lt 10 ]]; do
+        if ! launchctl print "system/${LABEL}" >/dev/null 2>&1; then
+            break
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
 
     log "Удаление launchd-описания..."
-    rm -f "${PLIST_PATH}"
+    run rm -f "${PLIST_PATH}"
 
     log "Удаление бинарника..."
-    rm -f "${HELPER_PATH}"
+    run rm -f "${HELPER_PATH}"
 
     log "Удаление каталога ${RUNTIME_DIR}..."
-    rm -rf "${RUNTIME_DIR}"
+    run rm -rf "${RUNTIME_DIR}"
+
+    if [[ "${DRY_RUN}" -eq 0 ]]; then
+        if launchctl print "system/${LABEL}" >/dev/null 2>&1; then
+            die "Служба всё ещё зарегистрирована в launchd"
+        fi
+        if [[ -e "${SOCKET_PATH}" ]]; then
+            die "Сокет ${SOCKET_PATH} всё ещё доступен"
+        fi
+        log "Помощник удалён, сетевое состояние восстановлено."
+    fi
 }
 
 show_status() {
@@ -133,9 +359,18 @@ show_status() {
     fi
 
     if [[ -S "${SOCKET_PATH}" ]]; then
-        printf '[zae]   сокет:         %s\n' "${SOCKET_PATH}"
+        printf '[zae]   сокет:         %s (владелец %s)\n' \
+            "${SOCKET_PATH}" "$(stat -f '%Su' "${SOCKET_PATH}")"
     else
         printf '[zae]   сокет:         отсутствует\n'
+    fi
+
+    if [[ -f "${UID_PATH}" ]]; then
+        local uid_value
+        uid_value="$(tr -d '[:space:]' < "${UID_PATH}")"
+        printf '[zae]   разрешён uid:  %s (%s)\n' "${uid_value}" "$(id -un "${uid_value}" 2>/dev/null || echo неизвестен)"
+    else
+        printf '[zae]   разрешён uid:  не зафиксирован\n'
     fi
 }
 
@@ -154,8 +389,23 @@ main() {
                 ACTION="status"
                 shift
                 ;;
+            --dry-run)
+                DRY_RUN=1
+                shift
+                ;;
+            --yes)
+                ASSUME_YES=1
+                shift
+                ;;
+            --user)
+                ALLOWED_USER="${2:-}"
+                if [[ -z "${ALLOWED_USER}" ]]; then
+                    die "После --user нужно указать имя пользователя"
+                fi
+                shift 2
+                ;;
             -h|--help)
-                sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                 exit 0
                 ;;
             *)
@@ -173,11 +423,10 @@ main() {
         uninstall)
             require_root
             uninstall_helper
-            log "Помощник удалён."
             ;;
         install)
             require_root
-            if [[ "${DO_BUILD}" -eq 1 ]]; then
+            if [[ "${DO_BUILD}" -eq 1 && "${DRY_RUN}" -eq 0 ]]; then
                 build_helper
             fi
             install_helper

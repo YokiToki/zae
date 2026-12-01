@@ -537,6 +537,97 @@ struct Scenario {
 
 } // namespace
 
+/// Проверка идентификатора подключившегося процесса.
+///
+/// Помощник работает от root, поэтому каждому подключению нужно убедиться,
+/// что за ним стоит разрешённый пользователь: иначе любой локальный
+/// пользователь получил бы возможность менять маршруты и DNS системы.
+void testPeerUidCheck() {
+    std::cout << "Сценарий: проверка идентификатора подключившегося" << std::endl;
+
+    const uid_t currentUid = ::getuid();
+
+    // 1. Разрешён текущий пользователь: подключение принимается.
+    {
+        TempDir directory;
+        auto provider = std::make_shared<FakeSessionProvider>();
+        auto config = testConfig(directory);
+        config.allowedUid = currentUid;
+        config.socketOwnerUid = currentUid;
+
+        zae::ipc::IpcServer server(config, provider);
+        std::string error;
+        check(server.start(error), "сервер запущен с разрешённым пользователем");
+
+        zae::ipc::IpcClientConfig clientConfig;
+        clientConfig.socketPath = directory.file("helper.sock");
+
+        zae::ipc::IpcClient client(clientConfig);
+        zae::ipc::IpcError result;
+        check(client.connect(result), "подключение разрешённого пользователя принято");
+
+        std::vector<zae::ipc::SessionInfo> sessions;
+        check(client.listSessions(sessions, result), "запрос списка сессий выполнен");
+
+        server.stop();
+    }
+
+    // 2. Разрешён другой пользователь: подключение отклоняется.
+    //
+    // Владение сокетом остаётся за текущим пользователем: иначе отказ
+    // был бы виден только как невозможность подключиться, и проверка
+    // идентификатора в ответе протокола не наблюдалась бы.
+    {
+        TempDir directory;
+        auto provider = std::make_shared<FakeSessionProvider>();
+        auto config = testConfig(directory);
+        config.allowedUid = currentUid + 1;
+        config.socketOwnerUid = currentUid;
+
+        zae::ipc::IpcServer server(config, provider);
+        std::string error;
+        check(server.start(error), "сервер запущен с чужим разрешённым пользователем");
+
+        zae::ipc::IpcClientConfig clientConfig;
+        clientConfig.socketPath = directory.file("helper.sock");
+
+        zae::ipc::IpcClient client(clientConfig);
+        zae::ipc::IpcError result;
+        check(!client.connect(result), "подключение чужого пользователя отклонено");
+        check(result.code == zae::ipc::ErrorCode::Unauthorized,
+              "возвращён код отказа по авторизации");
+        check(result.message.find("пользователь") != std::string::npos,
+              "сообщение объясняет причину отказа: " + result.message);
+        check(!client.connected(), "соединение закрыто");
+
+        const auto audit = readFile(directory.file("audit.log"));
+        check(audit.find("uid не имеет разрешения") != std::string::npos,
+              "в аудит-журнале зафиксирован отказ по идентификатору пользователя");
+
+        server.stop();
+    }
+
+    // 3. Ограничение не настроено: подключение принимается, но в журнал
+    //    пишется предупреждение — такой режим небезопасен.
+    {
+        TempDir directory;
+        auto provider = std::make_shared<FakeSessionProvider>();
+        auto config = testConfig(directory);
+        config.allowedUid.reset();
+        config.socketOwnerUid = currentUid;
+
+        zae::ipc::IpcServer server(config, provider);
+        std::string error;
+        check(server.start(error), "сервер запущен без ограничения по пользователю");
+
+        const auto log = readFile(directory.file("helper.log"));
+        check(log.find("Ограничение по UID не настроено") != std::string::npos,
+              "в журнале есть предупреждение об отсутствии ограничения");
+
+        server.stop();
+    }
+}
+
 int main(int argc, char** argv) {
     const std::vector<Scenario> scenarios = {
         {"version-mismatch", testVersionMismatch},
@@ -545,6 +636,7 @@ int main(int argc, char** argv) {
         {"forbidden-directive", testForbiddenDirective},
         {"secrets-redaction", testSecretsRedaction},
         {"client-sessions", testClientSessions},
+        {"peer-uid-check", testPeerUidCheck},
     };
 
     if (argc > 1) {

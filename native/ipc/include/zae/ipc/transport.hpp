@@ -46,7 +46,15 @@ bool queryPeerCredentials(int fd, PeerCredentials& credentials);
 /// Каталог сокета должен существовать. Старый сокет по тому же пути
 /// удаляется. Права на сокет выставляются в 0600: подключаться может
 /// только владелец.
-bool createListeningSocket(const std::string& path, int& fd, std::string& error);
+///
+/// @param ownerUid пользователь, которому принадлежит сокет. Помощник
+///   работает от root, а приложение — от обычного пользователя, поэтому
+///   сокет передаётся ему: иначе приложение не сможет подключиться.
+///   Значение 0 оставляет сокет владельцу процесса.
+bool createListeningSocket(const std::string& path,
+                            int& fd,
+                            std::string& error,
+                            uid_t ownerUid = 0);
 
 /// Создаёт unix-сокет и подключается к помощнику.
 ///
