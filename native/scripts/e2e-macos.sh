@@ -320,10 +320,21 @@ fi
 
 # Куда система направит трафик: в full-tunnel весь внешний трафик идёт
 # через интерфейс ZAE, в split-tunnel — только сеть туннеля.
+#
+# Полный туннель на macOS делается не маршрутом default, а парой
+# 0.0.0.0/1 и 128.0.0.0/1, поэтому ответ даёт выбор маршрута ядром
+# системы, а не таблица маршрутизации.
+OUTGOING_IFACE="$(route_iface_for 8.8.8.8)"
+
 if [ "${FULL_TUNNEL}" = yes ]; then
-    OUTGOING_IFACE="$(route_iface_for 8.8.8.8)"
     if [ "${OUTGOING_IFACE}" = "${TUN_IFACE}" ]; then
         check "весь внешний трафик идёт через туннель ZAE" yes
+    elif printf '%s' "${FOREIGN_UTUN}" | grep -qF "${OUTGOING_IFACE}"; then
+        # Маршрут выбрал посторонний клиент OpenVPN: оба подняли пары
+        # /1 одинаковой длины, и система взяла чужую. Это конфликт двух
+        # полных туннелей, а не дефект ZAE.
+        check "весь внешний трафик идёт через туннель ZAE" no
+        log "    трафик к 8.8.8.8 ушёл через чужой туннель ${OUTGOING_IFACE}: на машине два полных туннеля"
     else
         check "весь внешний трафик идёт через туннель ZAE" no
         log "    трафик к 8.8.8.8 уйдёт через интерфейс: ${OUTGOING_IFACE:-<нет>}"
@@ -331,7 +342,6 @@ if [ "${FULL_TUNNEL}" = yes ]; then
 else
     # В split-tunnel внешний трафик остаётся в обычной сети: туннель
     # забирает только свою сеть.
-    OUTGOING_IFACE="$(route_iface_for 8.8.8.8)"
     if [ "${OUTGOING_IFACE}" != "${TUN_IFACE}" ]; then
         check "split-туннель не забрал внешний трафик" yes
     else
