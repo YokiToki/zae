@@ -1,9 +1,10 @@
 // Привилегированный помощник ZAE для macOS.
 //
-// Помощник поднимает VPN-сессии ядра OpenVPN 3 Core. На macOS ядро само
-// создаёт интерфейс utun и настраивает маршруты и DNS (командами /sbin/route
-// и /sbin/ifconfig), поэтому помощнику достаточно проверить конфликт
-// маршрутов до подключения и корректно завершить сессию.
+// Помощник поднимает VPN-сессии ядра OpenVPN 3 Core. Ядро разбирает
+// push-опции сервера и передаёт результат сетевому адаптеру (TunBuilderBase):
+// адаптер создаёт интерфейс utun, настраивает адреса и маршруты и применяет
+// DNS. Поэтому помощнику достаточно проверить конфликт маршрутов до
+// подключения и корректно завершить сессию.
 //
 // В M2 добавляется режим LaunchDaemon с IPC-сервером.
 
@@ -27,6 +28,7 @@
 #include "network_state.hpp"
 #include "zae/core/config_validator.hpp"
 #include "zae/core/mac_dns.hpp"
+#include "zae/core/mac_tun_adapter.hpp"
 #include "zae/core/session_manager.hpp"
 
 namespace {
@@ -49,6 +51,10 @@ void printUsage() {
               << "      [--user <логин>] [--pass <пароль>] [--response <ответ на challenge>]\n"
               << "  zae-helper --network-state\n"
               << "  zae-helper --dns-state\n"
+              << "  zae-helper --dns-selftest\n"
+              << "  zae-helper --dns-fallback-test\n"
+              << "  zae-helper --dns-damage-test\n"
+              << "  zae-helper --dns-cleanup\n"
               << "  zae-helper --restore-dns\n"
               << "  zae-helper --dns-set <setup|state> <адрес>\n"
               << "\n"
@@ -197,6 +203,11 @@ bool connectProfile(zae::core::SessionManager& manager, const std::string& path,
     // соединения не путались в выводе.
     auto sessionIdCell = std::make_shared<std::string>();
 
+    // Сетевой адаптер macOS: получает от ядра адреса, маршруты и DNS,
+    // рассчитанные из push-опций сервера, и применяет их к системе.
+    zae::core::SessionOptions options;
+    options.tun = std::make_shared<zae::core::MacTunAdapter>();
+
     const auto id = manager.createSession(
         profileId, config,
         [&outputMutex, needsAuth, needsChallenge, sessionIdCell](const zae::core::SessionEvent& event) {
@@ -233,7 +244,8 @@ bool connectProfile(zae::core::SessionManager& manager, const std::string& path,
                 break;
             }
             std::cout.flush();
-        });
+        },
+        std::move(options));
 
     *sessionIdCell = id;
 
@@ -349,6 +361,201 @@ void restoreStaleDnsState() {
     std::cout << "zae-helper: настройки DNS восстановлены после аварийного завершения\n";
 }
 
+/// Самопроверка механизма управления DNS.
+///
+/// Проверка безопасна: она применяет те же адреса, что система уже
+/// использует, поэтому работоспособность DNS не меняется. Проверяются все
+/// этапы: запись в конфигурацию сервиса, чтение результата и восстановление
+/// исходного состояния.
+int runDnsSelfTest() {
+    const auto before = zae::core::macdns::systemResolvers();
+    if (before.empty()) {
+        std::cout << "Самопроверка DNS: не удалось определить действующие резолверы\n";
+        return 1;
+    }
+    const auto originalService = zae::core::macdns::effectiveServers();
+
+    std::cout << "Самопроверка DNS\n";
+    std::cout << "  исходные резолверы:";
+    for (const auto& server : before) {
+        std::cout << ' ' << server;
+    }
+    std::cout << '\n';
+
+    zae::core::macdns::DnsSettings settings;
+    settings.servers = before;
+    settings.keepFallbackResolvers = false;
+
+    std::string error;
+    if (!zae::core::macdns::apply(settings, &error)) {
+        std::cout << "  ПРОВАЛ: применить DNS не удалось: " << error << '\n';
+        return 1;
+    }
+    std::cout << "  применение: " << zae::core::macdns::describe() << '\n';
+
+    const auto applied = zae::core::macdns::effectiveServers();
+    if (applied != before) {
+        std::cout << "  ПРОВАЛ: система приняла другие адреса\n";
+        zae::core::macdns::restore();
+        return 1;
+    }
+    std::cout << "  чтение результата: адреса совпадают\n";
+
+    if (!zae::core::macdns::restore(&error)) {
+        std::cout << "  ПРОВАЛ: восстановить DNS не удалось: " << error << '\n';
+        return 1;
+    }
+    std::cout << "  восстановление: выполнено\n";
+
+    const auto restored = zae::core::macdns::effectiveServers();
+    if (restored != originalService) {
+        std::cout << "  ПРОВАЛ: после восстановления ручные адреса не те же, что были\n";
+        return 1;
+    }
+
+    std::cout << "Самопроверка DNS пройдена\n";
+    return 0;
+}
+
+/// Проверка устойчивости к потере DNS.
+///
+/// Сценарий повторяет реальную аварию: штатный механизм ядра при разрыве
+/// туннеля удаляет ручные адреса DNS, и система остаётся без рабочего
+/// резолвера. Проверка убеждается, что ZAE в такой ситуации немедленно
+/// возвращает системе рабочий DNS.
+int runDnsDamageTest() {
+    std::cout << "Проверка устойчивости к потере DNS\n";
+
+    const auto before = zae::core::macdns::systemResolvers();
+    if (before.empty()) {
+        std::cout << "  ПРОВАЛ: не удалось определить действующие резолверы\n";
+        return 1;
+    }
+    std::cout << "  действующие резолверы:";
+    for (const auto& server : before) {
+        std::cout << ' ' << server;
+    }
+    std::cout << '\n';
+
+    if (geteuid() != 0) {
+        std::cout << "  ПРОВАЛ: проверка требует прав root (очистка слоёв настроек)\n";
+        return 1;
+    }
+
+    // Имитация реальной аварии: адреса DNS убираются из обоих слоёв
+    // настроек сервиса — из конфигурации и из применённого состояния.
+    // Именно так система остаётся без работающего резолвера.
+    zae::core::macdns::rememberFallbackServers(before);
+    if (!zae::helper::applyDnsServers("setup", "") || !zae::helper::applyDnsServers("state", "")) {
+        std::cout << "  ПРОВАЛ: не удалось имитировать сброс DNS\n";
+        return 1;
+    }
+    std::cout << "  имитация сброса DNS выполнена\n";
+
+    if (zae::helper::resolvesHostname("example.com", 5)) {
+        std::cout << "  ПРОВАЛ: после имитации сброса система всё ещё разрешает имена\n";
+        std::cout << "  (сброс не воспроизведён, проверка недействительна)\n";
+        return 1;
+    }
+    std::cout << "  система не разрешает имена — сбой воспроизведён\n";
+
+    std::string error;
+    if (!zae::core::macdns::ensureFunctional(&error)) {
+        // Страховка: если механизм не справился, адреса возвращаются
+        // напрямую. Проверка не должна оставлять машину без DNS.
+        std::cout << "  восстановление не сработало: " << error << ", применяем адреса напрямую\n";
+        std::string writeError;
+        zae::core::macdns::writeSystemServers(before, &writeError);
+        std::cout << "  ПРОВАЛ: рабочий DNS не восстановлен\n";
+        return 1;
+    }
+    std::cout << "  рабочий DNS восстановлен\n";
+
+    if (!zae::helper::resolvesHostname("example.com", 15)) {
+        std::cout << "  ПРОВАЛ: система не разрешает имена после восстановления\n";
+        std::string writeError;
+        zae::core::macdns::writeSystemServers(before, &writeError);
+        return 1;
+    }
+    std::cout << "  система разрешает имена\n";
+
+    // Возвращаем исходное состояние, чтобы проверка ничего не меняла.
+    std::string writeError;
+    zae::core::macdns::writeSystemServers(before, &writeError);
+    std::cout << "Проверка устойчивости к потере DNS пройдена\n";
+    return 0;
+}
+
+/// Проверка запасных резолверов.
+///
+/// Вторая фаза самопроверки: в список адресов добавляется недостижимый
+/// адрес (тестовая подсеть TEST-NET-3), а действующий резолвер системы
+/// остаётся запасным. Система обязана продолжать разрешать имена: если
+/// резолвер туннеля недоступен, интернет не должен пропадать.
+int runDnsFallbackTest() {
+    const auto working = zae::core::macdns::systemResolvers();
+    if (working.empty()) {
+        std::cout << "Проверка запасных резолверов: не удалось определить действующие резолверы\n";
+        return 1;
+    }
+    const auto originalService = zae::core::macdns::effectiveServers();
+
+    constexpr const char* unreachable = "203.0.113.1";
+
+    zae::core::macdns::DnsSettings settings;
+    settings.servers.push_back(unreachable);
+    settings.keepFallbackResolvers = true;
+
+    std::string error;
+    if (!zae::core::macdns::apply(settings, &error)) {
+        std::cout << "ПРОВАЛ: применить DNS не удалось: " << error << '\n';
+        return 1;
+    }
+
+    const auto applied = zae::core::macdns::effectiveServers();
+    std::cout << "Применённые адреса:";
+    for (const auto& server : applied) {
+        std::cout << ' ' << server;
+    }
+    std::cout << '\n';
+
+    bool ok = !applied.empty() && applied.front() == unreachable;
+    for (const auto& server : working) {
+        if (std::find(applied.begin(), applied.end(), server) == applied.end()) {
+            ok = false;
+        }
+    }
+    if (!ok) {
+        std::cout << "ПРОВАЛ: запасные резолверы не сохранены в списке\n";
+        zae::core::macdns::restore();
+        return 1;
+    }
+    std::cout << "  запасные резолверы сохранены\n";
+
+    // Система должна отвечать, даже если первый адрес недостижим.
+    const bool resolves = zae::helper::resolvesHostname("example.com", 15);
+    if (!resolves) {
+        std::cout << "  ПРОВАЛ: система не разрешает имена при недостижимом первом резолвере\n";
+    } else {
+        std::cout << "  система продолжает разрешать имена\n";
+    }
+
+    if (!zae::core::macdns::restore(&error)) {
+        std::cout << "ПРОВАЛ: восстановить DNS не удалось: " << error << '\n';
+        return 1;
+    }
+
+    const auto restored = zae::core::macdns::effectiveServers();
+    if (restored != originalService) {
+        std::cout << "ПРОВАЛ: после восстановления ручные адреса не те же, что были\n";
+        return 1;
+    }
+
+    std::cout << (resolves ? "Проверка запасных резолверов пройдена\n"
+                           : "Проверка запасных резолверов пройдена частично\n");
+    return resolves ? 0 : 1;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         printUsage();
@@ -393,6 +600,49 @@ int main(int argc, char** argv) {
 
     if (command == "--dns-state") {
         printDnsState();
+        return 0;
+    }
+
+    if (command == "--dns-selftest") {
+        const int result = runDnsSelfTest();
+        if (result != 0) {
+            return result;
+        }
+        return runDnsFallbackTest();
+    }
+
+    if (command == "--dns-damage-test") {
+        return runDnsDamageTest();
+    }
+
+    if (command == "--dns-fallback-test") {
+        return runDnsFallbackTest();
+    }
+
+    if (command == "--dns-cleanup") {
+        std::string error;
+        if (!zae::core::macdns::cleanupUpstreamArtifacts(&error)) {
+            std::cerr << "Не удалось удалить служебные ключи DNS: " << error << '\n';
+            return 1;
+        }
+        std::cout << "Служебные ключи штатного механизма DNS удалены\n";
+        return 0;
+    }
+
+    if (command == "--dns-write") {
+        // Диагностическая команда: записывает адреса DNS в конфигурацию
+        // primary-сервиса тем же путём, что и рабочий код ZAE.
+        const std::vector<std::string> servers(argv + 2, argv + argc);
+        std::string error;
+        if (!zae::core::macdns::writeSystemServers(servers, &error)) {
+            std::cerr << "Не удалось записать адреса DNS: " << error << '\n';
+            return 1;
+        }
+        std::cout << "Адреса DNS записаны:";
+        for (const auto& server : servers) {
+            std::cout << ' ' << server;
+        }
+        std::cout << '\n';
         return 0;
     }
 

@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <sstream>
 #include <string>
@@ -262,10 +263,8 @@ DnsState queryDnsState() {
 }
 
 bool applyDnsServers(const std::string& zone, const std::string& address) {
-    if (address.empty()) {
-        return false;
-    }
-
+    // Пустой адрес означает «убрать адреса»: так имитируется сброс DNS,
+    // который выполняет штатный механизм ядра при разрыве туннеля.
     auto store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("zae-dns-state"), nullptr, nullptr);
     if (!store) {
         return false;
@@ -309,26 +308,32 @@ bool applyDnsServers(const std::string& zone, const std::string& address) {
         }
 
         if (dict) {
-            const auto servers = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
-            const auto value = CFStringCreateWithCString(kCFAllocatorDefault, address.c_str(),
-                                                         kCFStringEncodingUTF8);
-            if (servers && value) {
-                CFArrayAppendValue(servers, value);
-                CFDictionarySetValue(dict, CFSTR("ServerAddresses"), servers);
-
-                int searchOrder = 5000;
-                const auto order = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &searchOrder);
-                if (order) {
-                    CFDictionarySetValue(dict, CFSTR("SearchOrder"), order);
-                    CFRelease(order);
-                }
+            if (address.empty()) {
+                // Убираем адреса: без них система остаётся без DNS.
+                CFDictionaryRemoveValue(dict, CFSTR("ServerAddresses"));
                 ok = SCDynamicStoreSetValue(store, key, dict);
-            }
-            if (servers) {
-                CFRelease(servers);
-            }
-            if (value) {
-                CFRelease(value);
+            } else {
+                const auto servers = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+                const auto value = CFStringCreateWithCString(kCFAllocatorDefault, address.c_str(),
+                                                             kCFStringEncodingUTF8);
+                if (servers && value) {
+                    CFArrayAppendValue(servers, value);
+                    CFDictionarySetValue(dict, CFSTR("ServerAddresses"), servers);
+
+                    int searchOrder = 5000;
+                    const auto order = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type, &searchOrder);
+                    if (order) {
+                        CFDictionarySetValue(dict, CFSTR("SearchOrder"), order);
+                        CFRelease(order);
+                    }
+                    ok = SCDynamicStoreSetValue(store, key, dict);
+                }
+                if (servers) {
+                    CFRelease(servers);
+                }
+                if (value) {
+                    CFRelease(value);
+                }
             }
             CFRelease(dict);
         }
@@ -342,6 +347,41 @@ bool applyDnsServers(const std::string& zone, const std::string& address) {
 
     CFRelease(store);
     return ok;
+}
+
+bool resolvesHostname(const std::string& hostname, int timeoutSeconds) {
+    if (hostname.empty()) {
+        return false;
+    }
+    if (timeoutSeconds < 1) {
+        timeoutSeconds = 1;
+    }
+
+    // Ожидание ограничено: если резолвер недоступен, запрос может
+    // висеть до таймаута системного резолвера.
+    const auto command = "dscacheutil -q host -a name " + hostname;
+    std::array<char, 512> buffer{};
+    FILE* pipe = ::popen(command.c_str(), "r");
+    if (!pipe) {
+        return false;
+    }
+
+    bool found = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeoutSeconds);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (std::fgets(buffer.data(), static_cast<int>(buffer.size()), pipe) != nullptr) {
+            const std::string line = trim(buffer.data());
+            if (line.rfind("ip_address:", 0) == 0 || line.rfind("ipv6_address:", 0) == 0) {
+                found = true;
+                break;
+            }
+            continue;
+        }
+        // Данные закончились: имя не разрешено.
+        break;
+    }
+    ::pclose(pipe);
+    return found;
 }
 
 } // namespace zae::helper

@@ -1,0 +1,266 @@
+// Сетевой адаптер macOS: применяет к системе конфигурацию, вычисленную
+// ядром OpenVPN 3 Core из push-опций сервера.
+
+#include "zae/core/mac_tun_adapter.hpp"
+
+#ifdef __APPLE__
+
+// Заголовки ядра OpenVPN 3 используют макросы логирования, которые
+// определены только внутри единиц трансляции ядра. Подключаем модуль
+// журналирования первым.
+#include <openvpn/log/logbase.hpp>
+
+#include <client/ovpncli.hpp>
+
+#include <openvpn/tun/layer.hpp>
+#include <openvpn/tun/mac/client/tunsetup.hpp>
+
+#include "zae/core/mac_dns.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <utility>
+
+#include <unistd.h>
+
+namespace zae::core {
+namespace {
+
+/// Переносит DNS-опции ядра в настройки ZAE.
+///
+/// Правила отбора повторяют штатную реализацию ядра (MacDNS::Config):
+/// пропускаются серверы с DNSSEC, с защищённым транспортом (DoT/DoH) и с
+/// нестандартным портом — macOS не умеет применять такие адреса.
+bool collectDns(const openvpn::TunBuilderCapture& capture, macdns::DnsSettings& settings) {
+    const auto& servers = capture.dns_options.servers;
+    if (servers.empty()) {
+        return false;
+    }
+
+    for (const auto& [priority, server] : servers) {
+        (void)priority;
+        const bool dnssec = server.dnssec == openvpn::DnsServer::Security::Yes;
+        const bool secureTransport = server.transport == openvpn::DnsServer::Transport::HTTPS
+                                     || server.transport == openvpn::DnsServer::Transport::TLS;
+        const bool customPort = std::any_of(server.addresses.begin(),
+                                             server.addresses.end(),
+                                             [](const openvpn::DnsAddress& address) {
+                                                 return address.port != 0 && address.port != 53;
+                                             });
+        if (dnssec || secureTransport || customPort) {
+            continue;
+        }
+
+        for (const auto& address : server.addresses) {
+            settings.servers.push_back(address.address);
+        }
+        for (const auto& domain : server.domains) {
+            settings.matchDomains.push_back(domain.domain);
+        }
+        break;
+    }
+
+    if (settings.servers.empty()) {
+        return false;
+    }
+
+    for (const auto& search : capture.dns_options.search_domains) {
+        settings.searchDomains.push_back(search.domain);
+    }
+
+    // Перехват всего DNS нужен, когда сервер прислал адреса и не ограничил
+    // их доменами. Если домены заданы, это split-DNS: системные настройки
+    // менять нельзя, иначе запросы ко всем доменам уйдут в туннель.
+    settings.redirectAll = settings.matchDomains.empty() || capture.reroute_gw.ipv4;
+    return true;
+}
+
+} // namespace
+
+struct MacTunAdapter::Impl {
+    /// Штатная реализация upstream: utun, адреса и маршруты.
+    std::unique_ptr<openvpn::TunMac::Setup> setup;
+
+    /// Имя созданного интерфейса (utunN).
+    std::string ifaceName;
+
+    /// Применены ли настройки DNS (нужно для восстановления).
+    bool dnsApplied = false;
+
+    /// Описание применённых настроек DNS.
+    std::string dnsDescription;
+};
+
+MacTunAdapter::MacTunAdapter()
+    : impl_(new Impl()) {
+}
+
+MacTunAdapter::~MacTunAdapter() {
+    teardown();
+    delete impl_;
+}
+
+int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) {
+    // Служебные ключи штатного механизма DNS ядра удаляются до подъёма
+    // туннеля: если они остались в системе, resetdns ядра при завершении
+    // сотрёт ServerAddresses, то есть оставит систему без DNS.
+    std::string artifactError;
+    macdns::cleanupUpstreamArtifacts(&artifactError);
+
+    // DNS забираем до очистки: применяем его сами, потому что штатный
+    // механизм ядра пишет в динамическое хранилище, а macOS 27 такую
+    // запись откатывает.
+    macdns::DnsSettings dnsSettings;
+    const bool hasDns = collectDns(capture, dnsSettings);
+    capture.reset_dns_options();
+
+    impl_->setup.reset(new openvpn::TunMac::Setup());
+    openvpn::TunMac::Setup::Config config;
+    config.iface_name.clear();
+    config.layer = openvpn::Layer(openvpn::Layer::OSI_LAYER_3);
+
+    std::ostringstream log;
+    int fd = -1;
+    try {
+        fd = impl_->setup->establish(capture, &config, nullptr, log);
+    } catch (const std::exception& e) {
+        if (error) {
+            *error = std::string("не удалось настроить тун-интерфейс: ") + e.what();
+        }
+        impl_->setup.reset();
+        return -1;
+    }
+
+    if (fd < 0) {
+        if (error) {
+            *error = "не удалось настроить тун-интерфейс";
+        }
+        impl_->setup.reset();
+        return -1;
+    }
+
+    impl_->ifaceName = config.iface_name;
+
+    if (hasDns && dnsSettings.redirectAll) {
+        std::string dnsError;
+        if (!macdns::apply(dnsSettings, &dnsError)) {
+            // Критичная настройка не применена: соединение не должно
+            // выглядеть успешным. Маршруты и адреса убираем, DNS не трогаем.
+            std::ostringstream cleanup;
+            impl_->setup->destroy(cleanup);
+            impl_->setup.reset();
+            ::close(fd);
+            if (error) {
+                *error = "не удалось применить DNS туннеля: " + dnsError;
+            }
+            return -1;
+        }
+
+        // Проверка: адреса должны действительно применяться системой.
+        const std::vector<std::string> effective = macdns::effectiveServers();
+        if (effective.empty() || effective.front() != dnsSettings.servers.front()) {
+            std::string restoreError;
+            macdns::restore(&restoreError);
+            std::ostringstream cleanup;
+            impl_->setup->destroy(cleanup);
+            impl_->setup.reset();
+            ::close(fd);
+            if (error) {
+                *error = "система не приняла адреса DNS туннеля";
+            }
+            return -1;
+        }
+
+        impl_->dnsApplied = true;
+        impl_->dnsDescription = macdns::describe();
+    } else if (hasDns) {
+        impl_->dnsDescription = "split-DNS: системные настройки не изменялись";
+    } else {
+        impl_->dnsDescription = "сервер не прислал адреса DNS";
+    }
+
+    return fd;
+}
+
+void MacTunAdapter::teardown() noexcept {
+    if (!impl_) {
+        return;
+    }
+
+    // Порядок важен. Сначала снимается туннель: в этот момент штатный
+    // механизм ядра (resetdns) удаляет ручные адреса DNS сервиса. Только
+    // после этого DNS восстанавливается — иначе наше восстановление было
+    // бы затёрто сразу же.
+    if (impl_->setup) {
+        // Служебные ключи «OpenVPNConnectOrig*» удаляются до снятия
+        // туннеля: без них resetdns ядра счёл бы сохранённым состоянием
+        // служебный маркер и стёр бы ServerAddresses, оставив систему
+        // вовсе без DNS.
+        std::string artifactError;
+        macdns::cleanupUpstreamArtifacts(&artifactError);
+
+        std::ostringstream cleanup;
+        impl_->setup->destroy(cleanup);
+        impl_->setup.reset();
+    }
+
+    if (impl_->dnsApplied) {
+        std::string restoreError;
+        if (!macdns::restore(&restoreError)) {
+            std::cerr << "ZaeMacDNS: не удалось восстановить DNS: " << restoreError << '\n';
+        }
+        impl_->dnsApplied = false;
+    }
+
+    // Последняя страховка: если система всё же осталась без рабочего
+    // DNS (например, штатный механизм ядра успел что-то стереть), адреса
+    // возвращаются немедленно.
+    std::string functionalError;
+    if (!macdns::ensureFunctional(&functionalError)) {
+        std::cerr << "ZaeMacDNS: система осталась без рабочего DNS: " << functionalError << '\n';
+    }
+}
+
+std::string MacTunAdapter::describe() const {
+    if (!impl_) {
+        return std::string();
+    }
+    std::string result = impl_->ifaceName.empty() ? std::string("utun") : impl_->ifaceName;
+    result += ", DNS: " + impl_->dnsDescription;
+    return result;
+}
+
+} // namespace zae::core
+
+#else // !__APPLE__
+
+#include <string>
+
+namespace zae::core {
+
+MacTunAdapter::MacTunAdapter()
+    : impl_(nullptr) {
+}
+
+MacTunAdapter::~MacTunAdapter() = default;
+
+int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) {
+    (void)capture;
+    if (error) {
+        *error = "сетевой адаптер доступен только на macOS";
+    }
+    return -1;
+}
+
+void MacTunAdapter::teardown() noexcept {
+}
+
+std::string MacTunAdapter::describe() const {
+    return std::string();
+}
+
+} // namespace zae::core
+
+#endif // __APPLE__

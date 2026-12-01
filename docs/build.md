@@ -416,3 +416,18 @@ cd native && cmake --preset macos-arm64 && cmake --build --preset macos-arm64
 **Решение.** Проверьте доступность репозиториев `google()`, `mavenCentral()` и
 `gradlePluginPortal()` (объявлены в `settings.gradle.kts`) и совместимость
 `composeMultiplatform` с версией Kotlin в каталоге.
+
+### 7.8. macOS: `SCPreferencesLock` — «нет прав на изменение настроек сети»
+
+**Симптом.** Помощник не может применить или восстановить адреса DNS:
+`нет прав на изменение настроек сети (нужны права root)`.
+
+**Причина.** Настройки SystemConfiguration заняты другим процессом — обычно
+это `ovpnagent` OpenVPN Connect или другой VPN-клиент. В таком случае ZAE
+использует запасной путь (`networksetup -setdnsservers`), но если занят и он,
+адреса не применяются.
+
+**Решение.** Закройте другие VPN-клиенты и повторите проверку. В привилегированном
+сценарии (`tools/ovpn-test-server/tests/macos-parallel-check.sh`) наличие
+конфликтующих клиентов проверяется заранее, и сценарий прерывается с
+понятным сообщением.

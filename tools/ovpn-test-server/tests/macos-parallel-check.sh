@@ -22,8 +22,14 @@
 #
 # Ответ на OTP-challenge берётся из переменной ZAE_OTP. Если переменная не
 # задана, скрипт пытается получить код из контейнера тестового сервера.
+#
+# Безопасность: скрипт никогда не оставляет систему без рабочего DNS.
+#   * до проверки фиксируется исходное состояние DNS;
+#   * в конце (в том числе при прерывании) DNS возвращается к исходному;
+#   * если исходный DNS уже был сломан, скрипт это сообщает и не начинает
+#     проверку, чтобы не спутать последствия.
 
-set -euo pipefail
+set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 HELPER="${REPO_ROOT}/native/build/macos-arm64/helper/zae-helper"
@@ -36,6 +42,35 @@ pass() { printf '  OK   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
 info() { printf '  --   %s\n' "$1"; }
 
+HELPER_PID=""
+FIFO=""
+
+# --- Завершение ---------------------------------------------------------------
+#
+# Помощник всегда убивается, а DNS возвращается к исходному состоянию:
+# прерванная проверка не должна оставлять систему без интернета.
+
+cleanup() {
+  local code=$?
+  if [[ -n "${HELPER_PID}" ]] && kill -0 "${HELPER_PID}" 2>/dev/null; then
+    kill -TERM "${HELPER_PID}" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+      kill -0 "${HELPER_PID}" 2>/dev/null || break
+      sleep 0.25
+    done
+    kill -9 "${HELPER_PID}" 2>/dev/null || true
+  fi
+  if [[ -x "${HELPER}" ]]; then
+    "${HELPER}" --restore-dns >/dev/null 2>&1 || true
+  fi
+  if [[ -n "${FIFO}" && -p "${FIFO}" ]]; then
+    rm -f "${FIFO}"
+  fi
+  exit "${code}"
+}
+
+trap cleanup EXIT INT TERM
+
 if [[ "$(id -u)" != "0" ]]; then
   echo "Скрипт требует прав root: sudo $0" >&2
   exit 1
@@ -43,11 +78,59 @@ fi
 
 if [[ ! -x "${HELPER}" ]]; then
   echo "Помощник не собран: ${HELPER}" >&2
-  echo "Соберите его: cmake --preset macos-arm64 && cmake --build --preset macos-arm64" >&2
+  echo "Соберите его: cmake --preset macacos-arm64 && cmake --build --preset macos-arm64" >&2
   exit 1
 fi
 
 mkdir -p "${LOG_DIR}"
+
+# --- Вспомогательные функции -------------------------------------------------
+
+# DNS-серверы в конфигурации primary-сетевого сервиса.
+#
+# Именно эти адреса macOS применяет к системе: записи динамического
+# хранилища (Setup:/Network/Service/<uuid>/DNS) система откатывает.
+service_servers() {
+  grep '^service-servers: ' "$1" | sed 's/^service-servers: //'
+}
+
+# Все DNS-серверы, известные системе (включая split-DNS слот ядра).
+all_servers() {
+  grep -E '^(service-servers|setup-servers|split-servers): ' "$1" | sed 's/^[a-z-]*: //'
+}
+
+# Имена активных интерфейсов utun.
+utun_list() {
+  ifconfig -l 2>/dev/null | tr ' ' '\n' | grep '^utun' | sort || true
+}
+
+# DNS-серверы, которые видит системный резолвер.
+scutil_servers() {
+  scutil --dns 2>/dev/null | grep -E 'nameserver\[[0-9]+\]' | awk '{print $3}' | sort -u || true
+}
+
+# Ждёт выполнения условия не дольше секунд. Возвращает 0, если условие
+# выполнилось.
+#
+# Фиксированные паузы в проверках ненадёжны: соединение может подняться
+# быстрее или медленнее, и проверка либо ждёт зря, либо засыпает навсегда.
+wait_for() {
+  local timeout=$1
+  shift
+  local deadline=$(( $(date +%s) + timeout ))
+  while (( $(date +%s) < deadline )); do
+    if "$@"; then
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# Проверяет, что система отвечает на DNS-запрос.
+dns_works() {
+  dscacheutil -q host -a name example.com >/dev/null 2>&1
+}
 
 # --- Ответ на OTP-challenge -------------------------------------------------
 
@@ -56,6 +139,31 @@ if [[ -z "${OTP}" ]]; then
   OTP=$(docker exec zae-ovpn-test-server-otp sh -c \
     'secret=$(tr -d " \t\r\n" < /etc/openvpn/keys/otp.txt); python3 /etc/openvpn/auth/totp.py current "$secret"' \
     2>/dev/null || true)
+fi
+
+# --- Конфликтующие VPN-клиенты -----------------------------------------------
+
+# OpenVPN Connect (ovpnagent) и другие клиенты используют те же служебные
+# ключи DNS «OpenVPNConnectOrig*», что и штатный механизм ядра. Если такой
+# клиент работает одновременно с ZAE, они спорят за адреса DNS, и система
+# может остаться без работающего резолвера.
+conflicting_clients() {
+  pgrep -f 'ovpnagent' >/dev/null 2>&1 && echo "ovpnagent (OpenVPN Connect)"
+  pgrep -f 'OpenVPN Connect.app' >/dev/null 2>&1 && echo "OpenVPN Connect"
+  pgrep -f 'AmneziaVPN' >/dev/null 2>&1 && echo "AmneziaVPN"
+  return 0
+}
+
+CONFLICTS="$(conflicting_clients)"
+if [[ -n "${CONFLICTS}" ]]; then
+  echo "Предупреждение: обнаружены другие VPN-клиенты:" >&2
+  printf '  %s\n' ${CONFLICTS} >&2
+  echo "Они используют те же служебные ключи DNS, что и ядро OpenVPN 3." >&2
+  if [[ "${ZAE_ALLOW_VPN_CONFLICT:-0}" != "1" ]]; then
+    echo "Закройте их и повторите проверку." >&2
+    echo "Если конфликт неизбежен, запустите с ZAE_ALLOW_VPN_CONFLICT=1." >&2
+    exit 1
+  fi
 fi
 
 # --- Подготовка профилей ----------------------------------------------------
@@ -82,37 +190,52 @@ printf 'redirect-gateway def1\n' >> "${FULL_PROFILE}"
 sed -e "s|^remote .*|remote ${REMOTE_HOST} 1196|" \
     "${PROFILES}/client-otp.ovpn" > "${SPLIT_PROFILE}"
 
-# --- Вспомогательные функции ------------------------------------------------
-
-# DNS-серверы в конфигурации primary-сетевого сервиса.
-#
-# Именно эти адреса macOS применяет к системе: записи динамического
-# хранилища (Setup:/Network/Service/<uuid>/DNS) система откатывает.
-service_servers() {
-  grep '^service-servers: ' "$1" | sed 's/^service-servers: //'
-}
-
-# Все DNS-серверы, известные системе (включая split-DNS слот ядра).
-all_servers() {
-  grep -E '^(service-servers|setup-servers|split-servers): ' "$1" | sed 's/^[a-z-]*: //'
-}
-
-# Имена активных интерфейсов utun.
-utun_list() {
-  ifconfig -l 2>/dev/null | tr ' ' '\n' | grep '^utun' | sort || true
-}
-
-# DNS-серверы, которые видит системный резолвер.
-scutil_servers() {
-  scutil --dns 2>/dev/null | grep -E 'nameserver\[[0-9]+\]' | awk '{print $3}' | sort -u || true
-}
-
 # --- Снимок состояния до запуска -------------------------------------------
+
+# Возвращаем DNS, оставшийся от прошлого аварийно завершённого запуска.
+"${HELPER}" --restore-dns >/dev/null 2>&1 || true
 
 utun_list > "${LOG_DIR}/utun-before.txt"
 "${HELPER}" --network-state > "${LOG_DIR}/state-before.txt" 2>&1
 "${HELPER}" --dns-state > "${LOG_DIR}/dns-before.txt" 2>&1
 DNS_BEFORE="$(service_servers "${LOG_DIR}/dns-before.txt")"
+
+# Если DNS сломан до начала проверки, запускать её нельзя: непонятно,
+# чей это след, и проверка может усугубить положение.
+if ! dns_works; then
+  echo "Системный DNS не отвечает до начала проверки. Проверка прервана," >&2
+  echo "чтобы не оставить систему без работающего DNS." >&2
+  exit 1
+fi
+pass "исходный DNS работает (сервис: ${DNS_BEFORE:-DHCP})"
+
+# --- Проверка модуля DNS ------------------------------------------------------
+
+# Механизм безопасности DNS проверяется отдельно: он должен уметь вернуть
+# системе рабочий резолвер после его потери.
+echo "Проверки модуля DNS"
+
+for dns_check in --dns-selftest --dns-fallback-test --dns-damage-test; do
+  if "${HELPER}" "${dns_check}" > "${LOG_DIR}/dns-check.log" 2>&1; then
+    pass "проверка ${dns_check} пройдена"
+  else
+    fail "проверка ${dns_check} не пройдена"
+    sed 's/^/       /' "${LOG_DIR}/dns-check.log" || true
+  fi
+done
+
+# Служебные ключи штатного механизма ядра не должны оставаться в системе:
+# из-за них resetdns ядра стирает адреса DNS сервиса.
+"${HELPER}" --dns-cleanup > "${LOG_DIR}/dns-cleanup.log" 2>&1 || true
+PRIMARY_SERVICE="$(grep '^primary-service: ' "${LOG_DIR}/dns-before.txt" | sed 's/^primary-service: //')"
+if [[ -n "${PRIMARY_SERVICE}" ]] && \
+   printf 'show Setup:/Network/Service/%s/DNS\n' "${PRIMARY_SERVICE}" | scutil 2>/dev/null \
+     | grep -q 'OpenVPNConnectOrig'; then
+  fail "служебные ключи OpenVPNConnectOrig* остались в настройках DNS"
+  info "см. ${LOG_DIR}/dns-cleanup.log"
+else
+  pass "служебные ключи OpenVPNConnectOrig* удалены"
+fi
 
 # --- Запуск помощника ------------------------------------------------------
 
@@ -136,12 +259,23 @@ HELPER_PID=$!
 
 echo "Сценарий 6.2: два одновременных соединения"
 
-sleep 12
+connected_count() {
+  grep -c '\] состояние=2 ' "${LOG_DIR}/parallel.log" 2>/dev/null || true
+}
+
+if ! wait_for 45 connected_count; then
+  if grep -q "utun_error" "${LOG_DIR}/parallel.log"; then
+    fail "туннели не поднялись: $(grep -m1 -o 'utun_error.*' "${LOG_DIR}/parallel.log" || true)"
+  else
+    fail "соединения не перешли в состояние «подключено»"
+  fi
+  info "последние строки журнала:"
+  tail -20 "${LOG_DIR}/parallel.log" | sed 's/^/       /'
+  exit 1
+fi
 
 if grep -q "utun_error" "${LOG_DIR}/parallel.log"; then
   fail "туннели не поднялись: $(grep -m1 -o 'utun_error.*' "${LOG_DIR}/parallel.log" || true)"
-  kill "${HELPER_PID}" 2>/dev/null || true
-  wait "${HELPER_PID}" 2>/dev/null || true
   exit 1
 fi
 
@@ -153,8 +287,7 @@ else
   fail "ожидалось два новых интерфейса utun, найдено ${NEW_COUNT}"
 fi
 
-# Оба соединения должны перейти в состояние «подключено» (2).
-CONNECTED=$(grep -c '\] состояние=2 ' "${LOG_DIR}/parallel.log" || true)
+CONNECTED=$(connected_count)
 if [[ "${CONNECTED}" -ge 2 ]]; then
   pass "оба соединения подключены одновременно"
 else
@@ -175,6 +308,13 @@ if [[ "$(printf '%s\n' "${STATS_LINES}" | grep -c 'session-')" -ge 2 ]]; then
   printf '%s\n' "${STATS_LINES}" | sed 's/^/       /'
 else
   fail "счётчики сессий не разделены"
+fi
+
+# DNS должен работать и во время работы туннеля.
+if dns_works; then
+  pass "системный DNS отвечает при подключённых туннелях"
+else
+  fail "системный DNS не отвечает при подключённых туннелях"
 fi
 
 # --- Сценарий 6.6: транспорт второго соединения не идёт через первый туннель ---
@@ -253,10 +393,29 @@ else
   info "получено: ${SETUP_AFTER_PRIMARY:-<пусто>}"
 fi
 
+if dns_works; then
+  pass "системный DNS отвечает после восстановления"
+else
+  fail "системный DNS не отвечает после восстановления"
+fi
+
 echo "quit" >&3
-sleep 2
-kill "${HELPER_PID}" 2>/dev/null || true
+
+# Ожидаем выхода помощника, но не бесконечно: зависший процесс не должен
+# держать проверку.
+for _ in $(seq 1 40); do
+  kill -0 "${HELPER_PID}" 2>/dev/null || break
+  sleep 0.25
+done
+if kill -0 "${HELPER_PID}" 2>/dev/null; then
+  fail "помощник не завершился по команде quit"
+  kill -9 "${HELPER_PID}" 2>/dev/null || true
+fi
 wait "${HELPER_PID}" 2>/dev/null || true
+HELPER_PID=""
+
+exec 3>&-
+FIFO=""
 
 # --- Сценарий 6.5: аварийное завершение и восстановление сети ---------------
 
@@ -264,14 +423,28 @@ echo "Сценарий 6.5: аварийное завершение процес
 
 # Второй запуск: оба соединения поднимаются снова и процесс убивается
 # без штатного завершения.
+rm -f "${FIFO}"
+mkfifo "${FIFO}"
 exec 3<> "${FIFO}"
+
 "${HELPER}" "${HELPER_ARGS[@]}" < "${FIFO}" > "${LOG_DIR}/parallel-crash.log" 2>&1 &
 HELPER_PID=$!
-sleep 12
+
+if ! wait_for 45 connected_count; then
+  fail "соединения не поднялись перед аварийным завершением"
+  tail -20 "${LOG_DIR}/parallel-crash.log" | sed 's/^/       /'
+  kill -9 "${HELPER_PID}" 2>/dev/null || true
+  wait "${HELPER_PID}" 2>/dev/null || true
+  HELPER_PID=""
+  exec 3>&-
+  FIFO=""
+  exit 1
+fi
 
 # Аварийное завершение: процесс убит без штатного завершения.
 kill -9 "${HELPER_PID}" 2>/dev/null || true
 wait "${HELPER_PID}" 2>/dev/null || true
+HELPER_PID=""
 
 sleep 3
 
@@ -301,7 +474,14 @@ else
   info "получено: ${DNS_AFTER_CRASH:-<пусто>}"
 fi
 
+if dns_works; then
+  pass "системный DNS отвечает после аварийного завершения"
+else
+  fail "системный DNS не отвечает после аварийного завершения"
+fi
+
 exec 3>&-
+FIFO=""
 
 echo
 if [[ "${failures}" -gt 0 ]]; then

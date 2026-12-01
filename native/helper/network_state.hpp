@@ -74,4 +74,11 @@ DnsState queryDnsState();
 /// пишет в Setup-зону, но система может вернуть прежнее значение.
 bool applyDnsServers(const std::string& zone, const std::string& address);
 
+/// Проверяет, что система разрешает доменное имя.
+///
+/// Возвращает true, если системный резолвер отвечает. Ожидание
+/// ограничено: если резолвер недоступен, проверка не должна висеть дольше
+/// указанного числа секунд.
+bool resolvesHostname(const std::string& hostname, int timeoutSeconds);
+
 } // namespace zae::helper

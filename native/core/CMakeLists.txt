@@ -7,6 +7,7 @@ add_library(zae_core STATIC
     session.cpp
     session_manager.cpp
     config_validator.cpp
+    mac_tun_adapter.cpp
 )
 
 target_include_directories(zae_core PUBLIC
@@ -55,7 +56,7 @@ add_library(zae_openvpn3_flags INTERFACE)
 
 target_include_directories(zae_openvpn3_flags INTERFACE
     "${OPENVPN3_SOURCE_DIR}"
-    # Патч ZAE в макете туннеля macOS обращается к реализации управления DNS.
+    # Заголовки нативного слоя ZAE (управление DNS на macOS).
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
 )
 
@@ -77,6 +78,33 @@ target_compile_definitions(zae_openvpn3_flags INTERFACE
     HAVE_JSONCPP
     HAVE_XXHASH
 )
+
+# --- Режим сборки туннеля ----------------------------------------------------
+#
+# Ядро умеет три способа создать тун-интерфейс:
+#
+#   * OPENVPN_EXTERNAL_TUN_FACTORY — приложение отдаёт готовый дескриптор
+#     и само разбирает push-опции; ядро ничего не интерпретирует;
+#   * USE_TUN_BUILDER — ядро разбирает push-опции и передаёт результат
+#     приложению через обратные вызовы tun_builder_*;
+#   * платформенный бэкенд (openvpn/tun/mac/client/tuncli.hpp для macOS) —
+#     ядро само поднимает utun и настраивает сеть.
+#
+# Upstream включает USE_TUN_BUILDER автоматически только для Android и iOS
+# (client/ovpncli.cpp). Для macOS такой режим тоже поддержан: в
+# openvpn/client/cliopt.hpp ветка USE_TUN_BUILDER содержит отдельную
+# обработку OPENVPN_PLATFORM_MAC (префикс имён utun).
+#
+# ZAE использует USE_TUN_BUILDER на всех платформах: ядро отвечает за
+# разбор и интерпретацию push-опций (адреса, маршруты, DNS, MTU), а
+# платформенный адаптер — за применение этих настроек к операционной
+# системе. На Android адаптер — VpnService, на macOS — привилегированный
+# помощник. Определение ниже включает режим без единой правки в исходниках
+# ядра: в client/ovpncli.cpp макрос определяется только для Android и iOS,
+# поэтому на macOS наше определение остаётся единственным.
+if(APPLE)
+    target_compile_definitions(zae_openvpn3_flags INTERFACE USE_TUN_BUILDER)
+endif()
 
 # Крипто-бэкенд выбирается опциями USE_MBEDTLS / USE_OPENSSL так же, как
 # в upstream (openvpn3/cmake/findcoredeps.cmake): ядро само выбирает
@@ -132,17 +160,16 @@ target_link_libraries(zae_openvpn3_static PUBLIC zae_openvpn3_flags)
 
 # --- Управление системным DNS на macOS ---------------------------------------
 #
-# Ядро OpenVPN 3 применяет DNS через динамическое хранилище, и macOS 27
-# откатывает такую запись. Поэтому патч ZAE в макете туннеля macOS вызывает
-# реализацию из этой библиотеки: она меняет конфигурацию primary-сетевого
-# сервиса через SystemConfiguration и восстанавливает её при разрыве.
+# Ядро OpenVPN 3 разбирает push-опции DNS самостоятельно (DnsOptionsParser),
+# но применять их должно платформенное среды: штатная реализация macOS
+# пишет в динамическое хранилище (Setup:/Network/Service/<id>/DNS), а macOS 27
+# такую запись откатывает. Поэтому ZAE применяет DNS через конфигурацию
+# primary-сетевого сервиса (SystemConfiguration / networksetup) и
+# восстанавливает исходные адреса при разрыве.
 #
 # Библиотека намеренно не включает заголовки ядра OpenVPN 3: она собирается
 # в отдельную единицу трансляции, где макросы логирования ядра не определены.
 # Связь с ядром идёт через функции apply()/restore() без core-зависимостей.
-#
-# Библиотека подключается после zae_openvpn3_static: символ вызывается из
-# объектов ядра, и при статической линковке он должен разрешаться позже.
 
 add_library(zae_mac_dns STATIC
     mac_dns.cpp
@@ -160,6 +187,9 @@ if(APPLE)
         ${ZAE_SYSTEMCONFIGURATION}
     )
 endif()
+
+# Сетевой адаптер macOS применяет DNS через эту библиотеку.
+target_link_libraries(zae_core PUBLIC zae_mac_dns)
 
 # --- Интеграционный smoke-тест ---------------------------------------------
 

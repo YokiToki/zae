@@ -336,40 +336,55 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
 
     // --- TunBuilderBase ------------------------------------------------------
     //
-    // Эти методы вызываются ядром только на платформах, где тун-интерфейс
-    // создаёт приложение (USE_TUN_BUILDER). На macOS ядро поднимает utun
-    // само, и callbacks не вызываются.
+    // Ядро разбирает push-опции сервера и передаёт результат платформенному
+    // адаптеру этими обратными вызовами: адреса, маршруты, DNS, MTU.
+    // Значения накапливаются в TunBuilderCapture — той же структуре, которую
+    // ядро использует для штатной настройки туннеля на macOS. Применяет
+    // накопленное адаптер (TunProvider).
 
-    bool tun_builder_new() override { return true; }
+    bool tun_builder_new() override {
+        capture_.reset(new openvpn::TunBuilderCapture());
+        return true;
+    }
 
     bool tun_builder_set_remote_address(const std::string& address, bool ipv6) override {
-        return true;
+        return capture_->tun_builder_set_remote_address(address, ipv6);
     }
 
     bool tun_builder_add_address(const std::string& address, int prefix_length,
                                  const std::string& gateway, bool ipv6, bool net30) override {
-        return true;
+        return capture_->tun_builder_add_address(address, prefix_length, gateway, ipv6, net30);
     }
 
-    bool tun_builder_set_route_metric_default(int metric) override { return true; }
+    bool tun_builder_set_route_metric_default(int metric) override {
+        return capture_->tun_builder_set_route_metric_default(metric);
+    }
 
-    bool tun_builder_reroute_gw(bool ipv4, bool ipv6, unsigned int flags) override { return true; }
+    bool tun_builder_reroute_gw(bool ipv4, bool ipv6, unsigned int flags) override {
+        return capture_->tun_builder_reroute_gw(ipv4, ipv6, flags);
+    }
 
     bool tun_builder_add_route(const std::string& address, int prefix_length, int metric,
                                bool ipv6) override {
-        return true;
+        return capture_->tun_builder_add_route(address, prefix_length, metric, ipv6);
     }
 
     bool tun_builder_exclude_route(const std::string& address, int prefix_length, int metric,
                                    bool ipv6) override {
-        return true;
+        return capture_->tun_builder_exclude_route(address, prefix_length, metric, ipv6);
     }
 
-    bool tun_builder_set_dns_options(const openvpn::DnsOptions& dns) override { return true; }
+    bool tun_builder_set_dns_options(const openvpn::DnsOptions& dns) override {
+        return capture_->tun_builder_set_dns_options(dns);
+    }
 
-    bool tun_builder_set_mtu(int mtu) override { return true; }
+    bool tun_builder_set_mtu(int mtu) override {
+        return capture_->tun_builder_set_mtu(mtu);
+    }
 
-    bool tun_builder_set_session_name(const std::string& name) override { return true; }
+    bool tun_builder_set_session_name(const std::string& name) override {
+        return capture_->tun_builder_set_session_name(name);
+    }
 
     bool tun_builder_persist() override { return false; }
 
@@ -378,9 +393,14 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
             emitError("не удалось создать тун-интерфейс");
             return -1;
         }
-        const int fd = tun_->establish();
+        if (!capture_) {
+            emitError("ядро не передало конфигурацию туннеля");
+            return -1;
+        }
+        std::string error;
+        const int fd = tun_->establishConfig(*capture_, &error);
         if (fd < 0) {
-            emitError("не удалось создать тун-интерфейс");
+            emitError(error.empty() ? "не удалось создать тун-интерфейс" : error);
             return -1;
         }
         return fd;
@@ -410,6 +430,9 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
     std::shared_ptr<TunProvider> tun_;
     SocketProtectCallback protect_;
     bool requireSocketProtect_ = false;
+
+    /// Конфигурация туннеля, накопленная из обратных вызовов ядра.
+    openvpn::TunBuilderCapture::Ptr capture_;
 
     std::atomic<bool> dynamicChallenge_{false};
     std::atomic<bool> authFailed_{false};

@@ -18,11 +18,16 @@
 #include <SystemConfiguration/SystemConfiguration.h>
 #include <CoreFoundation/CoreFoundation.h>
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <iostream>
 #include <mutex>
 #include <sstream>
+#include <thread>
 
 namespace zae::core {
 namespace macdns {
@@ -35,6 +40,15 @@ struct SavedState {
     std::string serviceId;
     std::string serviceName;
     std::vector<std::string> servers;
+
+    /// Резолверы, которые система использовала до изменения.
+    ///
+    /// Нужны как запасные: если резолвер туннеля недоступен, система
+    /// продолжит разрешать имена через них.
+    std::vector<std::string> fallbackServers;
+
+    /// Адреса, которые мы записали в конфигурацию сервиса.
+    std::vector<std::string> appliedServers;
 };
 
 std::mutex g_mutex;
@@ -42,6 +56,331 @@ SavedState g_saved;
 
 /// Путь к файлу состояния: в нём переживают исходные настройки DNS.
 std::string g_stateFilePath = "/var/run/zae/dns-state";
+
+/// Резервные резолверы, которые сейчас действуют в системе.
+std::vector<std::string> g_fallbackServers;
+
+/// Адреса, записанные в конфигурацию сервиса.
+std::vector<std::string> g_appliedServers;
+
+/// Флаг остановки сторожевого потока.
+std::atomic<bool> g_watchdogStop{true};
+
+/// Сторожевой поток: следит, чтобы настройки DNS не были сброшены системой.
+std::thread g_watchdog;
+
+/// Печатает сообщение модуля в журнал помощника.
+void logInfo(const std::string &message)
+{
+    std::cerr << "ZaeMacDNS: " << message << std::endl;
+}
+
+/// Печатает предупреждение модуля в журнал помощника.
+void logWarning(const std::string &message)
+{
+    std::cerr << "ZaeMacDNS: ВНИМАНИЕ: " << message << std::endl;
+}
+
+/// Собирает список адресов в читаемый вид.
+std::string describeServers(const std::vector<std::string> &servers)
+{
+    std::string result;
+    for (const auto &server : servers)
+    {
+        if (!result.empty())
+            result += ' ';
+        result += server;
+    }
+    return result.empty() ? std::string("нет") : result;
+}
+
+/// Преобразует CFString в std::string.
+std::string toStdString(CFStringRef value);
+
+/// Создаёт CFString из строки std::string.
+CFStringRef cfString(const std::string &value);
+
+/// UUID primary-сетевого сервиса (тот, через который идёт весь трафик).
+std::string primaryServiceId();
+
+/// Описание сетевого сервиса: имя и адреса DNS.
+struct ServiceInfo {
+    bool valid = false;
+    std::string name;
+    std::vector<std::string> servers;
+};
+
+/// Читает описание сетевого сервиса.
+ServiceInfo readService(const std::string &serviceId);
+
+/// Записывает адреса DNS в конфигурацию сервиса.
+///
+/// При stripArtifacts из конфигурации удаляются служебные ключи
+/// штатного механизма ядра.
+bool writeServers(const std::string &serviceId,
+                  const std::vector<std::string> &servers,
+                  std::string *error,
+                  bool stripArtifacts = false);
+
+/// Резолверы, которые система применяет прямо сейчас.
+///
+/// Собираются из двух слоёв настроек сервиса: конфигурации (Setup) и
+/// применённого состояния (State). В конфигурации лежат ручные адреса,
+/// в состоянии — адреса, полученные по DHCP. Нужны как запасные на случай,
+/// если резолвер туннеля перестанет отвечать.
+std::vector<std::string> effectiveResolvers()
+{
+    std::vector<std::string> result;
+
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("zae-dns"), nullptr, nullptr);
+    if (!store)
+        return result;
+
+    const std::string serviceId = primaryServiceId();
+    if (!serviceId.empty())
+    {
+        // Сначала состояние сервиса: там лежат адреса, полученные по DHCP.
+        // Затем конфигурация: там лежат ручные адреса. Порядок важен —
+        // первым должен идти тот адрес, который система применяет сама.
+        const char *zones[] = {"State:/Network/Service/", "Setup:/Network/Service/"};
+        for (const char *zone : zones)
+        {
+            const std::string key = std::string(zone) + serviceId + "/DNS";
+            CFTypeRef value = SCDynamicStoreCopyValue(store, cfString(key));
+            if (value && CFGetTypeID(value) == CFDictionaryGetTypeID())
+            {
+                CFTypeRef addresses = CFDictionaryGetValue((CFDictionaryRef)value, CFSTR("ServerAddresses"));
+                if (addresses && CFGetTypeID(addresses) == CFArrayGetTypeID())
+                {
+                    CFArrayRef array = (CFArrayRef)addresses;
+                    for (CFIndex i = 0; i < CFArrayGetCount(array); ++i)
+                    {
+                        CFTypeRef item = CFArrayGetValueAtIndex(array, i);
+                        if (item && CFGetTypeID(item) == CFStringGetTypeID())
+                        {
+                            const std::string address = toStdString((CFStringRef)item);
+                            if (!address.empty()
+                                && std::find(result.begin(), result.end(), address) == result.end())
+                                result.push_back(address);
+                        }
+                    }
+                }
+            }
+            if (value)
+                CFRelease(value);
+        }
+    }
+
+    if (result.empty())
+    {
+        // Запасной источник — глобальный слой настроек.
+        CFTypeRef value = SCDynamicStoreCopyValue(store, CFSTR("State:/Network/Global/IPv4"));
+        if (value && CFGetTypeID(value) == CFDictionaryGetTypeID())
+        {
+            CFTypeRef dns = CFDictionaryGetValue((CFDictionaryRef)value, CFSTR("DNS"));
+            if (dns && CFGetTypeID(dns) == CFDictionaryGetTypeID())
+            {
+                CFTypeRef addresses = CFDictionaryGetValue((CFDictionaryRef)dns, CFSTR("ServerAddresses"));
+                if (addresses && CFGetTypeID(addresses) == CFArrayGetTypeID())
+                {
+                    CFArrayRef array = (CFArrayRef)addresses;
+                    for (CFIndex i = 0; i < CFArrayGetCount(array); ++i)
+                    {
+                        CFTypeRef item = CFArrayGetValueAtIndex(array, i);
+                        if (item && CFGetTypeID(item) == CFStringGetTypeID())
+                            result.push_back(toStdString((CFStringRef)item));
+                    }
+                }
+            }
+        }
+        if (value)
+            CFRelease(value);
+    }
+    CFRelease(store);
+    return result;
+}
+
+/// Проверяет, что система действительно разрешает доменное имя.
+///
+/// Настройки DNS могут выглядеть корректно, но не работать: адрес может
+/// быть недостижим или устаревшим. Поэтому работоспособность проверяется
+/// фактическим запросом, а не чтением настроек.
+bool systemResolves(const std::string &hostname = "example.com")
+{
+    std::FILE *pipe = ::popen(("dscacheutil -q host -a name " + hostname).c_str(), "r");
+    if (!pipe)
+        return false;
+
+    bool found = false;
+    char buffer[512];
+    while (std::fgets(buffer, sizeof(buffer), pipe) != nullptr)
+    {
+        const std::string line = buffer;
+        if (line.rfind("ip_address:", 0) == 0 || line.rfind("ipv6_address:", 0) == 0)
+        {
+            found = true;
+            break;
+        }
+    }
+    ::pclose(pipe);
+    return found;
+}
+
+/// Убирает из настроек сервиса следы штатного механизма ядра.
+///
+/// Ядро OpenVPN 3 (MacDNS) перед изменением DNS сохраняет прежние
+/// значения в служебных ключах «OpenVPNConnectOrig*». Если такие ключи
+/// остались в системе, штатный resetdns считает их «сохранённым
+/// состоянием» и удаляет ServerAddresses — то есть стирает системный DNS
+/// целиком. Поэтому ключи удаляются, как только их замечает ZAE.
+bool removeUpstreamArtifacts(std::string *error)
+{
+    const std::string serviceId = primaryServiceId();
+    if (serviceId.empty())
+        return true;
+
+    SCDynamicStoreRef store = SCDynamicStoreCreate(kCFAllocatorDefault, CFSTR("zae-dns"), nullptr, nullptr);
+    if (!store)
+    {
+        if (error)
+            *error = "не удалось открыть динамическое хранилище";
+        return false;
+    }
+
+    const std::string key = "Setup:/Network/Service/" + serviceId + "/DNS";
+    CFStringRef cfKey = cfString(key);
+    CFTypeRef value = SCDynamicStoreCopyValue(store, cfKey);
+    bool ok = true;
+    if (value && CFGetTypeID(value) == CFDictionaryGetTypeID())
+    {
+        CFMutableDictionaryRef cleaned = CFDictionaryCreateMutable(
+            kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        const CFIndex count = CFDictionaryGetCount((CFDictionaryRef)value);
+        if (count > 0)
+        {
+            const void **keys = static_cast<const void **>(std::malloc(sizeof(void *) * count));
+            const void **values = static_cast<const void **>(std::malloc(sizeof(void *) * count));
+            if (keys && values)
+            {
+                CFDictionaryGetKeysAndValues((CFDictionaryRef)value, keys, values);
+                for (CFIndex i = 0; i < count; ++i)
+                {
+                    const bool artifact = CFGetTypeID(keys[i]) == CFStringGetTypeID()
+                                          && CFStringHasPrefix((CFStringRef)keys[i], CFSTR("OpenVPNConnectOrig"));
+                    if (!artifact)
+                        CFDictionarySetValue(cleaned, keys[i], values[i]);
+                }
+            }
+            std::free(keys);
+            std::free(values);
+        }
+
+        if (CFDictionaryGetCount(cleaned) != count)
+        {
+            if (!SCDynamicStoreSetValue(store, cfKey, cleaned))
+            {
+                ok = false;
+                if (error)
+                    *error = "не удалось удалить служебные ключи DNS";
+            }
+        }
+        CFRelease(cleaned);
+    }
+    if (value)
+        CFRelease(value);
+    CFRelease(cfKey);
+    CFRelease(store);
+
+    if (ok)
+        return true;
+
+    // Запасной путь: правка конфигурации сервиса через SCPreferences.
+    // Он не требует root (достаточно членства в группе admin), но
+    // записывает всю конфигурацию DNS целиком.
+    const ServiceInfo info = readService(serviceId);
+    std::string writeError;
+    if (writeServers(serviceId, info.servers, &writeError, /*stripArtifacts=*/true))
+        return true;
+
+    if (error)
+        *error = writeError;
+    return false;
+}
+
+/// Записывает адреса DNS через утилиту networksetup.
+///
+/// Используется как запасной путь: утилита работает и без блокировки
+/// настроек SystemConfiguration, но требует членства в группе admin.
+bool writeServersViaNetworksetup(const std::string &serviceName,
+                                 const std::vector<std::string> &servers,
+                                 std::string *error);
+
+/// Сбрасывает кэш DNS, чтобы новая конфигурация вступила в силу сразу.
+void flushDnsCache();
+
+/// Останавливает сторожевой поток.
+void stopWatchdog(){
+    g_watchdogStop.store(true);
+    if (g_watchdog.joinable())
+        g_watchdog.join();
+}
+
+/// Сторожевой поток: следит за тем, чтобы настройки DNS оставались
+/// применёнными.
+///
+/// Система и другие приложения могут сбросить ручные адреса DNS сервиса
+/// (например, при переключении сети). Поток периодически сверяет текущую
+/// конфигурацию с применённой и восстанавливает её, если она изменилась.
+void startWatchdog()
+{
+    stopWatchdog();
+    g_watchdogStop.store(false);
+    g_watchdog = std::thread([] {
+        while (!g_watchdogStop.load())
+        {
+            std::this_thread::sleep_for(std::chrono::seconds(10));
+            if (g_watchdogStop.load())
+                break;
+
+            std::vector<std::string> desired;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                if (!g_saved.valid)
+                    break;
+                desired = g_appliedServers;
+            }
+            if (desired.empty())
+                continue;
+
+            const std::vector<std::string> current = effectiveServers();
+            if (current == desired)
+                continue;
+
+            std::string serviceId;
+            std::string serviceName;
+            {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                serviceId = g_saved.serviceId;
+                serviceName = g_saved.serviceName;
+            }
+
+            logWarning("настройки DNS были изменены другим процессом, восстанавливаю");
+            std::string error;
+            bool ok = writeServers(serviceId, desired, &error);
+            if (!ok)
+                ok = writeServersViaNetworksetup(serviceName, desired, &error);
+            if (ok)
+            {
+                flushDnsCache();
+                logInfo("настройки DNS восстановлены сторожевым потоком");
+            }
+            else
+            {
+                logWarning("не удалось восстановить настройки DNS: " + error);
+            }
+        }
+    });
+}
 
 /// Создаёт CFString из строки std::string.
 CFStringRef cfString(const std::string &value)
@@ -82,12 +421,6 @@ std::string primaryServiceId()
 }
 
 /// Читает описание сетевого сервиса: имя и адреса DNS.
-struct ServiceInfo {
-    bool valid = false;
-    std::string name;
-    std::vector<std::string> servers;
-};
-
 ServiceInfo readService(const std::string &serviceId)
 {
     ServiceInfo info;
@@ -144,7 +477,8 @@ ServiceInfo readService(const std::string &serviceId)
 /// Пустой список серверов означает «убрать ручные адреса» (вернуться к DHCP).
 bool writeServers(const std::string &serviceId,
                   const std::vector<std::string> &servers,
-                  std::string *error)
+                  std::string *error,
+                  bool stripArtifacts)
 {
     auto fail = [error](const std::string &message) {
         if (error)
@@ -205,7 +539,15 @@ bool writeServers(const std::string &serviceId,
             {
                 CFDictionaryGetKeysAndValues(current, keys, values);
                 for (CFIndex i = 0; i < count; ++i)
+                {
+                    // Служебные ключи штатного механизма ядра не сохраняются:
+                    // иначе resetdns ядра восстановит их, а вместе с ними
+                    // сотрёт адреса DNS сервиса.
+                    if (stripArtifacts && CFGetTypeID(keys[i]) == CFStringGetTypeID()
+                        && CFStringHasPrefix((CFStringRef)keys[i], CFSTR("OpenVPNConnectOrig")))
+                        continue;
                     CFDictionarySetValue(updated, keys[i], values[i]);
+                }
             }
             std::free(keys);
             std::free(values);
@@ -334,6 +676,52 @@ void removeStateFile()
     std::remove(g_stateFilePath.c_str());
 }
 
+bool sameServers(const std::vector<std::string> &left, const std::vector<std::string> &right)
+{
+    if (left.size() != right.size())
+        return false;
+    for (const auto &server : left)
+    {
+        if (std::find(right.begin(), right.end(), server) == right.end())
+            return false;
+    }
+    return true;
+}
+
+/// Записывает адреса DNS и проверяет результат.
+///
+/// Запись может не примениться: настройки SystemConfiguration могут быть
+/// заняты другим процессом, а система может откатить изменение. Поэтому
+/// результат читается обратно — иначе в конфигурации могли бы остаться
+/// недостижимые адреса, а сеть осталась бы без DNS.
+///
+/// Блокировка не удерживается: вызывается из функций, которые её уже взяли.
+bool writeServersLocked(const std::string &serviceId,
+                        const std::string &serviceName,
+                        const std::vector<std::string> &servers,
+                        std::string *error)
+{
+    std::string writeError;
+    if (writeServers(serviceId, servers, &writeError))
+    {
+        if (sameServers(readService(serviceId).servers, servers))
+            return true;
+        writeError = "система не приняла записанные адреса DNS";
+    }
+
+    // Запасной путь: та же операция, но через networksetup.
+    if (writeServersViaNetworksetup(serviceName, servers, &writeError))
+    {
+        if (sameServers(readService(serviceId).servers, servers))
+            return true;
+        writeError = "система не приняла записанные адреса DNS";
+    }
+
+    if (error)
+        *error = writeError;
+    return false;
+}
+
 } // namespace
 
 bool apply(const DnsSettings &settings, std::string *error)
@@ -369,21 +757,34 @@ bool apply(const DnsSettings &settings, std::string *error)
         g_saved.serviceId = serviceId;
         g_saved.serviceName = info.name;
         g_saved.servers = info.servers;
+        // Резервные резолверы — те, что система применяет прямо сейчас
+        // (в том числе полученные по DHCP). Без них отказ резолвера
+        // туннеля оставил бы систему без рабочего DNS.
+        g_saved.fallbackServers = effectiveResolvers();
         g_saved.valid = true;
         saveStateFile(g_saved);
     }
 
-    std::string writeError;
-    if (writeServers(serviceId, settings.servers, &writeError))
+    // Итоговый список адресов: сначала резолверы туннеля, затем прежние
+    // системные. Так система продолжит разрешать имена, даже если туннель
+    // недоступен.
+    std::vector<std::string> desired = settings.servers;
+    if (settings.keepFallbackResolvers)
     {
-        flushDnsCache();
-        return true;
+        for (const auto &server : g_saved.fallbackServers)
+        {
+            if (std::find(desired.begin(), desired.end(), server) == desired.end())
+                desired.push_back(server);
+        }
     }
 
-    // Запасной путь: та же операция, но через networksetup.
-    if (writeServersViaNetworksetup(info.name, settings.servers, &writeError))
+    std::string writeError;
+    if (writeServersLocked(serviceId, info.name, desired, &writeError))
     {
         flushDnsCache();
+        g_appliedServers = desired;
+        startWatchdog();
+        logInfo("применение DNS выполнено: " + describeServers(desired));
         return true;
     }
 
@@ -392,19 +793,33 @@ bool apply(const DnsSettings &settings, std::string *error)
     return false;
 }
 
-void restore()
+bool restore(std::string *error)
 {
+    stopWatchdog();
+
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!g_saved.valid)
-        return;
+        return true;
 
-    std::string error;
-    if (!writeServers(g_saved.serviceId, g_saved.servers, &error))
-        writeServersViaNetworksetup(g_saved.serviceName, g_saved.servers, &error);
+    std::string restoreError;
+    bool ok = writeServersLocked(g_saved.serviceId, g_saved.serviceName, g_saved.servers, &restoreError);
+
+    if (!ok)
+    {
+        // Файл состояния сохраняем: настройки должны быть возвращены при
+        // следующем запуске помощника.
+        logWarning("не удалось восстановить настройки DNS: " + restoreError);
+        if (error)
+            *error = restoreError;
+        return false;
+    }
 
     g_saved = SavedState();
+    g_appliedServers.clear();
     removeStateFile();
     flushDnsCache();
+    logInfo("настройки DNS восстановлены");
+    return true;
 }
 
 void setStateFilePath(const std::string &path)
@@ -447,15 +862,121 @@ bool restoreFromStateFile()
     if (!ok)
         ok = writeServersViaNetworksetup(state.serviceName, state.servers, &error);
 
-    removeStateFile();
-    flushDnsCache();
+    if (ok)
+    {
+        removeStateFile();
+        flushDnsCache();
+        logInfo("настройки DNS восстановлены из файла состояния");
+    }
+    else
+    {
+        // Файл состояния сохраняем: восстановление нужно повторить при
+        // следующем запуске помощника.
+        logWarning("не удалось восстановить настройки DNS из файла состояния: " + error);
+    }
     return ok;
+}
+
+bool cleanupUpstreamArtifacts(std::string *error)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const bool ok = removeUpstreamArtifacts(error);
+    if (!ok)
+        logWarning("не удалось удалить служебные ключи DNS: " + (error ? *error : std::string()));
+    else
+        logInfo("служебные ключи штатного механизма DNS удалены");
+    return ok;
+}
+
+void rememberFallbackServers(const std::vector<std::string> &servers)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    g_fallbackServers = servers;
+}
+
+/// Записывает адреса DNS в конфигурацию primary-сетевого сервиса.
+///
+/// Пустой список означает «убрать ручные адреса» (вернуться к DHCP).
+bool writeSystemServers(const std::vector<std::string> &servers, std::string *error)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+
+    const std::string serviceId = primaryServiceId();
+    if (serviceId.empty())
+    {
+        if (error)
+            *error = "не удалось определить primary-сетевой сервис";
+        return false;
+    }
+
+    const ServiceInfo info = readService(serviceId);
+    return writeServersLocked(serviceId, info.name, servers, error);
+}
+
+bool ensureFunctional(std::string *error)
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+
+    if (systemResolves())
+        return true;
+    // Система не разрешает имена: значит, рабочий DNS потерян. Возвращаем
+    // резолверы, которые гарантированно работали до подключения, а если
+    // их нет — публичные адреса. Отсутствие DNS недопустимо ни при каких
+    // обстоятельствах.
+    std::vector<std::string> candidates;
+    if (g_saved.valid)
+    {
+        for (const auto &server : g_saved.fallbackServers)
+            candidates.push_back(server);
+        for (const auto &server : g_fallbackServers)
+        {
+            if (std::find(candidates.begin(), candidates.end(), server) == candidates.end())
+                candidates.push_back(server);
+        }
+    }
+    if (candidates.empty())
+        candidates = {"1.1.1.1", "8.8.8.8"};
+
+    const std::string serviceId = primaryServiceId();
+    if (serviceId.empty())
+    {
+        if (error)
+            *error = "не удалось определить primary-сетевой сервис";
+        return false;
+    }
+
+    std::string writeError;
+    const std::string serviceName = readService(serviceId).name;
+    bool ok = writeServersLocked(serviceId, serviceName, candidates, &writeError);
+    if (ok)
+    {
+        flushDnsCache();
+        g_appliedServers = candidates;
+    }
+
+    if (!ok)
+    {
+        if (error)
+            *error = writeError;
+        logWarning("не удалось вернуть рабочие адреса DNS: " + writeError);
+        return false;
+    }
+
+    if (!systemResolves())
+    {
+        if (error)
+            *error = "после восстановления DNS система не отвечает";
+        logWarning("после восстановления DNS система не отвечает");
+        return false;
+    }
+
+    logInfo("работоспособность DNS восстановлена: " + describeServers(candidates));
+    return true;
 }
 
 std::string describe()
 {
     std::lock_guard<std::mutex> lock(g_mutex);
-
     const std::string serviceId = primaryServiceId();
     if (serviceId.empty())
         return "primary-сервис не определён";
@@ -489,6 +1010,12 @@ std::vector<std::string> effectiveServers()
     return info.servers;
 }
 
+std::vector<std::string> systemResolvers()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return effectiveResolvers();
+}
+
 } // namespace macdns
 } // namespace zae::core
 
@@ -506,8 +1033,9 @@ bool apply(const DnsSettings &settings, std::string *error)
     return false;
 }
 
-void restore()
+bool restore(std::string *error)
 {
+    return true;
 }
 
 void setStateFilePath(const std::string &path)
@@ -517,6 +1045,28 @@ void setStateFilePath(const std::string &path)
 bool restoreFromStateFile()
 {
     return false;
+}
+
+bool cleanupUpstreamArtifacts(std::string *error)
+{
+    return true;
+}
+
+bool ensureFunctional(std::string *error)
+{
+    return true;
+}
+
+void rememberFallbackServers(const std::vector<std::string> &servers)
+{
+    (void)servers;
+}
+
+bool writeSystemServers(const std::vector<std::string> &servers, std::string *error)
+{
+    (void)servers;
+    (void)error;
+    return true;
 }
 
 std::string describe()
@@ -529,7 +1079,7 @@ bool isApplied()
     return false;
 }
 
-std::vector<std::string> effectiveServers()
+std::vector<std::string> systemResolvers()
 {
     return {};
 }
