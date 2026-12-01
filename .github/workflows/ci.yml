@@ -124,6 +124,53 @@ jobs:
           native/build/macos-arm64/helper/zae-helper --version
           native/build/macos-arm64/helper/zae-helper --allowed-directives
 
+  native-sanitizers:
+    name: Нативный слой (санитайзеры и стресс-тест)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: CMake
+        run: |
+          brew install cmake ninja
+          cmake --version
+
+      # Пресет sanitizers собирает нативный слой с AddressSanitizer и
+      # UndefinedBehaviorSanitizer. Он использует отдельный каталог сборки
+      # (native/build/sanitizers), поэтому локальная задача Gradle
+      # ./gradlew :native:buildNativeMacos (пресет macos-arm64) не затрагивается.
+      - name: Конфигурация (санитайзеры)
+        working-directory: native
+        run: cmake --preset sanitizers
+
+      - name: Сборка (санитайзеры)
+        working-directory: native
+        run: cmake --build --preset sanitizers
+
+      # Любое нарушение санитайзера должно останавливать пайплайн:
+      # UBSan завершает процесс по первому нарушению, ASan — по ошибке
+      # доступа к памяти.
+      - name: Тесты с санитайзерами
+        working-directory: native
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/sanitizers --output-on-failure
+
+      # Стресс-тест: 100 циклов подключения и отключения с контролем числа
+      # открытых файловых дескрипторов и потребления памяти.
+      # Флаг --no-tests=error превращает отсутствие стресс-теста в ошибку
+      # шага: пока в native/CMakeLists.txt нет строки add_subdirectory(stress),
+      # шаг падает.
+      - name: Стресс-тест (санитайзеры)
+        working-directory: native
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+        run: ctest --test-dir build/sanitizers -R native_stress --no-tests=error --output-on-failure
+
   native-android:
     name: Нативный слой (Android arm64-v8a)
     runs-on: ubuntu-latest

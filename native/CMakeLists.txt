@@ -40,6 +40,9 @@ include(cmake/dependencies.cmake)
 # Общий слой жизненного цикла сессии: используется и JNI-обвязкой, и helper-ом.
 add_subdirectory(core)
 
+# Защищённый IPC-протокол версии 1: серверная и клиентская части.
+add_subdirectory(ipc)
+
 # Привилегированный помощник macOS (LaunchDaemon).
 #
 # Помощник работает только на macOS: он создаёт utun-интерфейсы и управляет
@@ -47,6 +50,9 @@ add_subdirectory(core)
 if(APPLE)
     add_subdirectory(helper)
 endif()
+
+# Стресс-тест жизненного цикла сессии: контроль дескрипторов и памяти.
+add_subdirectory(stress)
 
 # Бенчмарк крипто-бэкендов (mbedTLS и OpenSSL).
 add_subdirectory(bench)

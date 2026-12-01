@@ -26,6 +26,7 @@
 #include <unistd.h>
 
 #include "network_state.hpp"
+#include "ipc_service.hpp"
 #include "zae/core/config_validator.hpp"
 #include "zae/core/mac_dns.hpp"
 #include "zae/core/mac_tun_adapter.hpp"
@@ -44,6 +45,8 @@ void printUsage() {
               << "\n"
               << "Использование:\n"
               << "  zae-helper --version\n"
+              << "  zae-helper --serve [--socket <путь>] [--allowed-uid <uid>]\n"
+              << "      [--log <путь>] [--audit <путь>] [--handshake-timeout <мс>]\n"
               << "  zae-helper --daemon\n"
               << "  zae-helper --check-config <файл.ovpn>\n"
               << "  zae-helper --allowed-directives\n"
@@ -627,21 +630,17 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (command == "--serve") {
+        // Режим службы: помощник слушает сокет и обслуживает команды
+        // приложения по защищённому IPC-протоколу версии 1.
+        return zae::helper::runIpcService(argc, argv);
+    }
+
     if (command == "--daemon") {
-        // Режим LaunchDaemon. Полноценный IPC-сервер, слушающий сокет
-        // /var/run/zae/helper.sock, реализуется в M2; на этом этапе
-        // помощник подтверждает запуск и держит процесс живым, чтобы
-        // launchd не перезапускал его в цикле.
-        //
-        // Перед стартом восстанавливаем настройки DNS, оставшиеся после
-        // аварийного завершения прошлого процесса: launchd перезапускает
-        // помощник, и тот возвращает системный DNS к исходному состоянию.
-        restoreStaleDnsState();
-        std::cout << "zae-helper: запуск в режиме LaunchDaemon\n";
-        std::cout << "zae-helper: IPC-сервер будет реализован в M2\n";
-        while (true) {
-            std::this_thread::sleep_for(std::chrono::hours(1));
-        }
+        // Режим LaunchDaemon. Исторически помощник только подтверждал
+        // запуск; теперь это полноценная служба с IPC-сервером: тот же
+        // режим, что и --serve.
+        return zae::helper::runIpcService(argc, argv);
     }
 
     if (command == "--allowed-directives") {

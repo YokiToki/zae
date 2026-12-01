@@ -34,6 +34,18 @@
       }
     },
     {
+      "name": "sanitizers",
+      "displayName": "macOS (Apple Silicon, санитайзеры ASan/UBSan)",
+      "inherits": "macos-arm64",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
       "name": "android-arm64-v8a",
       "displayName": "Android arm64-v8a",
       "inherits": "base",
@@ -75,6 +87,10 @@
     {
       "name": "macos-arm64-openssl",
       "configurePreset": "macos-arm64-openssl"
+    },
+    {
+      "name": "sanitizers",
+      "configurePreset": "sanitizers"
     },
     {
       "name": "android-arm64-v8a",
