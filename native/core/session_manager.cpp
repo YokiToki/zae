@@ -4,6 +4,7 @@
 // обращаются как поток подключения (события), так и потоки интерфейса
 // (UI запрашивает состояние и останавливает туннель).
 
+#include "zae/core/mac_dns.hpp"
 #include "zae/core/session_manager.hpp"
 
 #include "zae/core/config_validator.hpp"
@@ -202,6 +203,14 @@ std::shared_ptr<Session> SessionManager::session(const std::string& sessionId) c
         return nullptr;
     }
     return it->second;
+}
+
+SessionManager::DnsState SessionManager::dnsState() const {
+    DnsState state;
+    state.ownership = macdns::ownershipState();
+    state.conflict = macdns::conflictDetected();
+    state.applied = macdns::isApplied();
+    return state;
 }
 
 std::vector<std::pair<std::string, std::shared_ptr<Session>>> SessionManager::sessions() const {

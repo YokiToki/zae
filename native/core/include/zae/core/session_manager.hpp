@@ -53,6 +53,26 @@ class SessionManager {
     /// Возвращает все активные сессии вместе с их идентификаторами.
     std::vector<std::pair<std::string, std::shared_ptr<Session>>> sessions() const;
 
+    /// Состояние системного DNS (для экрана диагностики).
+    ///
+    /// Слот DNS на macOS общий для всех клиентов OpenVPN. Поэтому важно
+    /// знать, кто им управляет: если это другой клиент, ZAE не применяет
+    /// адреса DNS туннеля и не борется за слот.
+    struct DnsState {
+        /// Кто управляет настройками DNS: «ours», «reset», «foreign»
+        /// или «unknown» (вне macOS).
+        std::string ownership;
+
+        /// true, если слот DNS забрал другой клиент OpenVPN.
+        bool conflict = false;
+
+        /// true, если ZAE применяла настройки DNS.
+        bool applied = false;
+    };
+
+    /// Возвращает состояние системного DNS.
+    DnsState dnsState() const;
+
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

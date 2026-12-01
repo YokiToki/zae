@@ -145,9 +145,21 @@ void printDnsState() {
     std::cout << "state-servers: " << dns.stateServers << '\n';
     std::cout << "split-servers: " << dns.splitServers << '\n';
     std::cout << "split-domains: " << dns.splitDomains << '\n';
+    // Действующие резолверы системы: их берёт из вывода `scutil --dns`.
+    // Они могут отличаться от настроенных адресов: другой клиент OpenVPN
+    // умеет возвращать свои адреса и перехватывать слот DNS.
+    std::cout << "effective-servers: ";
+    const auto effective = zae::core::macdns::effectiveDnsServers();
+    for (size_t i = 0; i < effective.size(); ++i) {
+        if (i != 0) std::cout << ' ';
+        std::cout << effective[i];
+    }
+    std::cout << '\n';
     std::cout << "ownership: " << zae::core::macdns::ownershipState() << '\n';
     std::cout << "foreign-artifacts: "
               << (zae::core::macdns::upstreamArtifactsPresent() ? "yes" : "no") << '\n';
+    std::cout << "conflict: "
+              << (zae::core::macdns::conflictDetected() ? "yes" : "no") << '\n';
 }
 
 /// Учётные данные, передаваемые помощнику из командной строки.
@@ -671,6 +683,8 @@ int main(int argc, char** argv) {
         std::cout << "foreign-artifacts: "
                   << (zae::core::macdns::upstreamArtifactsPresent() ? "yes" : "no") << '\n';
         std::cout << "applied-by-zae: " << (zae::core::macdns::isApplied() ? "yes" : "no") << '\n';
+    std::cout << "conflict: "
+              << (zae::core::macdns::conflictDetected() ? "yes" : "no") << '\n';
         return 0;
     }
 
@@ -686,6 +700,24 @@ int main(int argc, char** argv) {
         }
         std::cout << "Адреса записаны через динамическое хранилище:";
         for (const auto &server : servers) {
+            std::cout << ' ' << server;
+        }
+        std::cout << '\n';
+        return 0;
+    }
+
+    if (command == "--dns-apply") {
+        // Применение адресов DNS по правилам ZAE: если слот DNS держит
+        // другой клиент OpenVPN, адреса не применяются, и команда завершается
+        // с ошибкой. Это ожидаемое поведение, а не поломка.
+        const std::vector<std::string> servers(argv + 2, argv + argc);
+        std::string error;
+        if (!zae::core::macdns::applyServers(servers, &error)) {
+            std::cerr << "Адреса DNS не применены: " << error << '\n';
+            return 2;
+        }
+        std::cout << "Адреса DNS применены:";
+        for (const auto& server : servers) {
             std::cout << ' ' << server;
         }
         std::cout << '\n';

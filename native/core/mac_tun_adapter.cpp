@@ -105,8 +105,12 @@ MacTunAdapter::~MacTunAdapter() {
 int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) {
     // DNS забираем сами: штатный механизм ядра на macOS отключён (он работает
     // в общем с другими клиентами OpenVPN пространстве имён и затирает
-    // состояние друг друга), а его собственный путь записи — динамическое
-    // хранилище — на macOS 27 откатывается системой.
+    // состояние друг друга).
+    //
+    // Запись выполняется тем же путём, что и в штатном механизме: в зону
+    // Setup динамического хранилища. Путь через конфигурацию сервиса
+    // оставлен запасным: он пересобирает зону Setup заново, и служебные
+    // ключи других клиентов OpenVPN при этом теряются.
     macdns::DnsSettings dnsSettings;
     const bool hasDns = collectDns(capture, dnsSettings);
     capture.reset_dns_options();
@@ -154,8 +158,16 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
         }
 
         // Проверка: адреса должны действительно применяться системой.
+        //
+        // Если слот DNS забрал другой клиент OpenVPN, ZAE не борется за
+        // него: адреса DNS туннеля системно не применяются, запросы
+        // разрешает системный резолвер. Это не поломка подключения, поэтому
+        // соединение остаётся рабочим.
         const std::vector<std::string> effective = macdns::effectiveServers();
-        if (effective.empty() || effective.front() != dnsSettings.servers.front()) {
+        if (macdns::conflictDetected()) {
+            // Конфликт зафиксирован модулем DNS: он уже сообщил о нём в
+            // журнал и в диагностику.
+        } else if (effective.empty() || effective.front() != dnsSettings.servers.front()) {
             std::string restoreError;
             macdns::restore(&restoreError);
             std::ostringstream cleanup;

@@ -304,15 +304,36 @@ sudo ./native/build/macos-arm64/helper/zae-helper --connect profile.ovpn \
 
 ### Состояние DNS на macOS
 
-Штатный механизм ядра (`MacDNS`) на macOS 27 не работает: запись адресов в
-динамическое хранилище (`Setup:/Network/Service/<uuid>/DNS`) система
-откатывает. ZAE применяет DNS через конфигурацию primary-сетевого сервиса
-(SystemConfiguration) — так же, как это делает `networksetup -setdnsservers`.
+Штатный механизм ядра (`MacDNS`) отключён патчем: он работает в общем с
+другими клиентами OpenVPN пространстве имён и стирает системный DNS при
+разрыве. ZAE применяет DNS само — записью в зону
+`Setup:/Network/Service/<uuid>/DNS` динамического хранилища с уведомлением
+`Setup:/Network/Global/IPv4` (без уведомления система не применяет записанные
+адреса).
+
+Если слот DNS держит посторонний клиент OpenVPN (признак — служебные ключи
+`OpenVPNConnectOrig*`), ZAE уступает слот и ничего не пишет: туннель
+работает, а имена разрешает системный резолвер.
 
 Текущие адреса DNS в конфигурации сервиса:
 
 ```bash
 ./native/build/macos-arm64/helper/zae-helper --dns-state
+```
+
+Проверка, кто управляет слотом DNS, и не конфликтует ли ZAE с посторонними
+клиентами:
+
+```bash
+./native/build/macos-arm64/helper/zae-helper --dns-ownership
+./native/build/macos-arm64/helper/zae-helper --dns-idle-check
+```
+
+Живая проверка сосуществования с другими клиентами OpenVPN (нужны права
+root):
+
+```bash
+sudo ./tools/ovpn-test-server/tests/macos-dns-conflict-check.sh
 ```
 
 Возврат системного DNS к исходному состоянию после аварийного завершения

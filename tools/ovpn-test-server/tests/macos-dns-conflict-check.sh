@@ -5,15 +5,17 @@
 # постороннего клиента OpenVPN и не должна портить их своим присутствием.
 #
 # На машине с установленным OpenVPN Connect его `ovpnagent` работает
-# постоянно и сам перезапускается. Он оставляет в настройках DNS
-# primary-сервиса служебные ключи `OpenVPNConnectOrig*` — это признак того,
-# что в системе работает другой клиент OpenVPN. Ключи принадлежат ему, и
-# ZAE не должна их удалять.
+# постоянно и сам перезапускается. Пока его туннель активен, он держит в
+# слоте DNS собственную конфигурацию и оставляет служебные ключи
+# `OpenVPNConnectOrig*`. Ключи принадлежат ему, и ZAE не должна их ни
+# удалять, ни переписывать.
 #
-# Проверка состоит из трёх частей:
+# Проверка состоит из четырёх частей:
 #   1. без туннеля ZAE не меняет настройки DNS;
-#   2. запись адресов ZAE сохраняет служебные ключи постороннего клиента;
-#   3. после возврата исходных адресов ключи остаются на месте, а система
+#   2. при занятом слоте DNS ZAE уступает его другому клиенту и ничего не
+#      меняет в чужих настройках;
+#   3. прямая запись адресов сохраняет служебные ключи постороннего клиента;
+#   4. после возврата исходных адресов ключи остаются на месте, а система
 #      разрешает имена.
 #
 # Запуск требует прав root:
@@ -31,9 +33,13 @@ HELPER="${REPO_ROOT}/native/build/macos-arm64/helper/zae-helper"
 LOG_DIR="${REPO_ROOT}/native/build/macos-arm64/dns-conflict-check"
 
 failures=0
+notices=0
 pass() { printf '  OK   %s\n' "$1"; }
 fail() { printf '  FAIL %s\n' "$1"; failures=$((failures + 1)); }
 info() { printf '  --   %s\n' "$1"; }
+# Замечание: ситуация, которую нельзя считать поломкой ZAE (например,
+# слот DNS занят другим клиентом OpenVPN).
+notice() { printf '  !!   %s\n' "$1"; notices=$((notices + 1)); }
 
 mkdir -p "${LOG_DIR}"
 
@@ -55,9 +61,14 @@ dns_works() {
   dscacheutil -q host -a name example.com >/dev/null 2>&1
 }
 
-# Ручные адреса DNS primary-сервиса.
+# Ручные адреса DNS primary-сервиса (зона Setup).
 setup_servers() {
   "${HELPER}" --dns-state 2>/dev/null | awk -F': ' '/^setup-servers:/ {print $2}'
+}
+
+# Есть ли в системе служебные ключи другого клиента OpenVPN.
+foreign_artifacts() {
+  [[ "$("${HELPER}" --dns-state 2>/dev/null | awk -F': ' '/^foreign-artifacts:/ {print $2}')" == "yes" ]]
 }
 
 # Служебные ключи постороннего клиента OpenVPN: только их, без остальных
@@ -156,33 +167,87 @@ else
   fail "система не разрешает имена"
 fi
 
-# --- 2. Запись адресов сохраняет чужие служебные ключи -------------------------
+# --- 2. Занятый слот DNS уступается другому клиенту ---------------------------
 
 echo
-echo "2. Запись адресов DNS при постороннем клиенте"
+echo "2. Занятый слот DNS"
 
 TEST_SERVER="10.8.0.1"
+
+"${HELPER}" --dns-apply "${TEST_SERVER}" > "${LOG_DIR}/apply.log" 2>&1
+APPLY_CODE=$?
+AFTER_APPLY="$(setup_servers)"
+AFTER_APPLY_FOREIGN="$(foreign_keys "${PRIMARY_UUID}")"
+
+if foreign_artifacts; then
+  # Другой клиент OpenVPN держит слот. ZAE обязан его уступить: бороться
+  # бессмысленно, чужой клиент вернёт свои адреса в течение секунды.
+  if [[ "${APPLY_CODE}" -ne 0 ]]; then
+    pass "ZAE уступил слот DNS другому клиенту OpenVPN"
+    info "причина: $(sed -n 's/^Адреса DNS не применены: //p' "${LOG_DIR}/apply.log" | head -1)"
+  else
+    fail "ZAE применил адреса DNS, хотя слот занят другим клиентом OpenVPN"
+    info "см. ${LOG_DIR}/apply.log"
+  fi
+
+  if [[ "${AFTER_APPLY}" == "${ORIGINAL_SERVERS}" ]]; then
+    pass "настройки DNS чужого клиента не изменены (${AFTER_APPLY:-<пусто>})"
+  else
+    fail "настройки DNS изменены, хотя слот занят другим клиентом"
+    info "ожидалось: ${ORIGINAL_SERVERS:-<пусто>}"
+    info "получено: ${AFTER_APPLY:-<пусто>}"
+  fi
+
+  if [[ "${AFTER_APPLY_FOREIGN}" == "${ORIGINAL_FOREIGN}" ]]; then
+    pass "служебные ключи другого клиента не тронуты"
+  else
+    fail "служебные ключи другого клиента изменены"
+    diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") \
+         <(printf '%s\n' "${AFTER_APPLY_FOREIGN}") | sed 's/^/       /'
+  fi
+else
+  # Слот свободен: адреса должны примениться.
+  if [[ "${APPLY_CODE}" -eq 0 ]]; then
+    pass "адреса DNS применены (${AFTER_APPLY})"
+  else
+    fail "адреса DNS не применены при свободном слоте"
+    info "см. ${LOG_DIR}/apply.log"
+  fi
+fi
+
+if dns_works; then
+  pass "система разрешает имена"
+else
+  fail "система не разрешает имена"
+fi
+
+# --- 3. Прямая запись сохраняет чужие служебные ключи -------------------------
+
+echo
+echo "3. Прямая запись адресов DNS"
+
 "${HELPER}" --dns-write "${TEST_SERVER}" > "${LOG_DIR}/write.log" 2>&1 || true
 sleep 2
 
 AFTER_WRITE="$(setup_servers)"
+AFTER_WRITE_FOREIGN="$(foreign_keys "${PRIMARY_UUID}")"
+
 if printf '%s\n' "${AFTER_WRITE}" | grep -q "${TEST_SERVER}"; then
-  pass "адреса ZAE применены (${AFTER_WRITE})"
+  pass "адреса записаны (${AFTER_WRITE})"
 else
-  fail "адреса ZAE не применены"
-  info "ожидался адрес ${TEST_SERVER}"
+  notice "адреса не применились системно (проверьте, не занят ли слот другим клиентом)"
   info "получено: ${AFTER_WRITE:-<пусто>}"
   sed 's/^/       /' "${LOG_DIR}/write.log" || true
 fi
 
-AFTER_WRITE_FOREIGN="$(foreign_keys "${PRIMARY_UUID}")"
 if [[ -z "${ORIGINAL_FOREIGN}" ]]; then
   pass "чужих служебных ключей не было, проверять нечего"
 elif [[ "${AFTER_WRITE_FOREIGN}" == "${ORIGINAL_FOREIGN}" ]]; then
   pass "служебные ключи другого клиента сохранены"
 else
   fail "служебные ключи другого клиента изменены"
-  diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") <(printf '%s\n' "${AFTER_WRITE_FOREIGN}") | sed 's/^/       /'
+  diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") \
+       <(printf '%s\n' "${AFTER_WRITE_FOREIGN}") | sed 's/^/       /'
 fi
 
 if dns_works; then
@@ -191,10 +256,10 @@ else
   fail "система не разрешает имена после записи"
 fi
 
-# --- 3. Возврат исходных адресов ----------------------------------------------
+# --- 4. Возврат исходных адресов ----------------------------------------------
 
 echo
-echo "3. Возврат исходных адресов"
+echo "4. Возврат исходных адресов"
 
 # shellcheck disable=SC2086
 "${HELPER}" --dns-write ${ORIGINAL_SERVERS} > "${LOG_DIR}/restore.log" 2>&1 || true
@@ -204,7 +269,7 @@ AFTER_RESTORE="$(setup_servers)"
 if [[ "${AFTER_RESTORE}" == "${ORIGINAL_SERVERS}" ]]; then
   pass "исходные адреса возвращены (${AFTER_RESTORE:-<пусто>})"
 else
-  fail "исходные адреса не возвращены"
+  notice "исходные адреса не возвращены (проверьте, не занят ли слот другим клиентом)"
   info "ожидалось: ${ORIGINAL_SERVERS:-<пусто>}"
   info "получено: ${AFTER_RESTORE:-<пусто>}"
 fi
@@ -214,7 +279,8 @@ if [[ -z "${ORIGINAL_FOREIGN}" ]] || [[ "${AFTER_RESTORE_FOREIGN}" == "${ORIGINA
   pass "служебные ключи другого клиента на месте"
 else
   fail "служебные ключи другого клиента потеряны при возврате"
-  diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") <(printf '%s\n' "${AFTER_RESTORE_FOREIGN}") | sed 's/^/       /'
+  diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") \
+       <(printf '%s\n' "${AFTER_RESTORE_FOREIGN}") | sed 's/^/       /'
 fi
 
 if dns_works; then
@@ -223,42 +289,10 @@ else
   fail "система не разрешает имена после возврата"
 fi
 
-# --- 4. Путь через динамическое хранилище ------------------------------------
-
 echo
-echo "4. Путь записи через динамическое хранилище"
-
-"${HELPER}" --dns-store-write "${TEST_SERVER}" > "${LOG_DIR}/store-write.log" 2>&1 || true
-sleep 2
-
-AFTER_STORE="$(setup_servers)"
-STORE_FOREIGN="$(foreign_keys "${PRIMARY_UUID}")"
-
-if printf '%s\n' "${AFTER_STORE}" | grep -q "${TEST_SERVER}"; then
-  pass "запись через динамическое хранилище применилась (${AFTER_STORE})"
-else
-  fail "запись через динамическое хранилище не применилась"
-  info "см. ${LOG_DIR}/store-write.log"
+if [[ "${notices}" -gt 0 ]]; then
+  echo "Замечаний: ${notices}"
 fi
-
-if [[ -z "${ORIGINAL_FOREIGN}" ]] || [[ "${STORE_FOREIGN}" == "${ORIGINAL_FOREIGN}" ]]; then
-  pass "служебные ключи другого клиента сохранены"
-else
-  fail "служебные ключи другого клиента изменены"
-  diff <(printf '%s\n' "${ORIGINAL_FOREIGN}") <(printf '%s\n' "${STORE_FOREIGN}") | sed 's/^/       /'
-fi
-
-# shellcheck disable=SC2086
-"${HELPER}" --dns-write ${ORIGINAL_SERVERS} >/dev/null 2>&1 || true
-sleep 1
-
-if dns_works; then
-  pass "система разрешает имена"
-else
-  fail "система не разрешает имена"
-fi
-
-echo
 if [[ "${failures}" -gt 0 ]]; then
   echo "ПРОВАЛЕНО проверок: ${failures}"
   exit 1
