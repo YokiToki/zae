@@ -140,6 +140,21 @@ struct IpcServer::Impl {
 
     /// Принимает подключение: проверяет UID, частоту и обслуживает сокет.
     void handleConnection(int fd) {
+        try {
+            handleConnectionImpl(fd);
+        } catch (const std::exception& e) {
+            // Ошибка при обслуживании одного подключения не должна уносить
+            // помощник: иначе один неверный запрос погасил бы службу
+            // вместе со сторожевым механизмом DNS.
+            logger.error(std::string("необработанная ошибка при обслуживании подключения: ") +
+                         e.what());
+        } catch (...) {
+            logger.error("необработанная ошибка при обслуживании подключения");
+        }
+    }
+
+    /// Тело обработки подключения.
+    void handleConnectionImpl(int fd) {
         PeerCredentials credentials {};
         const bool known = queryPeerCredentials(fd, credentials);
         const uid_t uid = known ? credentials.uid : 0;
@@ -501,32 +516,39 @@ bool IpcServer::start(std::string& error) {
 
     impl_->acceptThread = std::thread([this]() {
         while (!impl_->stopping.load()) {
-            struct pollfd descriptor {};
-            descriptor.fd = impl_->listenFd;
-            descriptor.events = POLLIN;
+            try {
+                struct pollfd descriptor {};
+                descriptor.fd = impl_->listenFd;
+                descriptor.events = POLLIN;
 
-            const int ready = ::poll(&descriptor, 1, 200);
-            if (ready < 0) {
-                if (errno == EINTR) {
+                const int ready = ::poll(&descriptor, 1, 200);
+                if (ready < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    break;
+                }
+                if (ready == 0) {
                     continue;
                 }
-                break;
-            }
-            if (ready == 0) {
-                continue;
-            }
 
-            const int clientFd = ::accept(impl_->listenFd, nullptr, nullptr);
-            if (clientFd < 0) {
-                if (errno == EINTR || errno == EAGAIN) {
-                    continue;
+                const int clientFd = ::accept(impl_->listenFd, nullptr, nullptr);
+                if (clientFd < 0) {
+                    if (errno == EINTR || errno == EAGAIN) {
+                        continue;
+                    }
+                    break;
                 }
-                break;
-            }
 
-            impl_->activeConnections.fetch_add(1);
-            impl_->connectionThreads.emplace_back(
-                [this, clientFd]() { impl_->handleConnection(clientFd); });
+                impl_->activeConnections.fetch_add(1);
+                impl_->connectionThreads.emplace_back(
+                    [this, clientFd]() { impl_->handleConnection(clientFd); });
+            } catch (const std::exception& e) {
+                impl_->logger.error(std::string("ошибка в потоке приёма подключений: ") +
+                                   e.what());
+            } catch (...) {
+                impl_->logger.error("ошибка в потоке приёма подключений");
+            }
         }
     });
 
