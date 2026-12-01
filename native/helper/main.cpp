@@ -377,6 +377,26 @@ void restoreStaleDnsState() {
 
 /// Самопроверка механизма управления DNS.
 ///
+/// Проверки модуля DNS применимы, только если слот DNS свободен.
+///
+/// Если слот держит посторонний клиент OpenVPN, ZAE по замыслу не
+/// применяет адреса: адреса чужого клиента проверять нечем, а попытка
+/// записи привела бы к борьбе за слот. В такой ситуации проверка
+/// недействительна, и это не поломка: возвращается отдельный код, по
+/// которому вызывающий скрипт отмечает замечание вместо ошибки.
+constexpr int kDnsCheckSkipped = 2;
+
+/// true, если проверки модуля DNS применимы.
+bool dnsChecksApplicable()
+{
+    if (zae::core::macdns::foreignClientOwnsSlot()) {
+        std::cout << "  ПРОМЕХА: слот DNS занят другим клиентом OpenVPN — "
+                     "проверка неприменима, адреса ZAE не применяются\n";
+        return false;
+    }
+    return true;
+}
+
 /// Проверка безопасна: она применяет те же адреса, что система уже
 /// использует, поэтому работоспособность DNS не меняется. Проверяются все
 /// этапы: запись в конфигурацию сервиса, чтение результата и восстановление
@@ -390,6 +410,9 @@ int runDnsSelfTest() {
     const auto originalService = zae::core::macdns::effectiveServers();
 
     std::cout << "Самопроверка DNS\n";
+    if (!dnsChecksApplicable()) {
+        return kDnsCheckSkipped;
+    }
     std::cout << "  исходные резолверы:";
     for (const auto& server : before) {
         std::cout << ' ' << server;
@@ -439,6 +462,10 @@ int runDnsSelfTest() {
 /// возвращает системе рабочий DNS.
 int runDnsDamageTest() {
     std::cout << "Проверка устойчивости к потере DNS\n";
+
+    if (!dnsChecksApplicable()) {
+        return kDnsCheckSkipped;
+    }
 
     const auto before = zae::core::macdns::systemResolvers();
     if (before.empty()) {
@@ -526,6 +553,10 @@ int runDnsFallbackTest() {
         return 1;
     }
     const auto originalService = zae::core::macdns::effectiveServers();
+
+    if (!dnsChecksApplicable()) {
+        return kDnsCheckSkipped;
+    }
 
     constexpr const char* unreachable = "203.0.113.1";
 

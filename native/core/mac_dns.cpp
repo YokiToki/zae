@@ -1929,6 +1929,12 @@ bool upstreamArtifactsPresent()
     return hasUpstreamArtifacts();
 }
 
+bool foreignClientOwnsSlot()
+{
+    std::lock_guard<std::mutex> lock(g_mutex);
+    return foreignClientOwnsDns();
+}
+
 bool conflictDetected()
 {
     std::lock_guard<std::mutex> lock(g_mutex);

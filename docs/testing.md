@@ -92,9 +92,9 @@ CI.
 | Статическая линковка крипто-библиотек | `otool -L native/build/macos-arm64/helper/zae-helper` | ✅ нет сторонних dylib |
 | Проверка выравнивания APK (16 КБ) | `zipalign -c -P 16 4 <apk>` | ✅ проходит на собранном APK |
 | Применение DNS на macOS | `native/build/macos-arm64/helper/zae-helper --dns-state` | ✅ адреса берутся из конфигурации сетевого сервиса |
-| Механизм DNS на macOS: применение и восстановление | `native/build/macos-arm64/helper/zae-helper --dns-selftest` | ✅ адреса записываются и возвращаются |
-| Механизм DNS: запасные резолверы | `native/build/macos-arm64/helper/zae-helper --dns-fallback-test` | ✅ система разрешает имена при недостижимом первом резолвере |
-| Механизм DNS: устойчивость к потере DNS | `sudo native/build/macos-arm64/helper/zae-helper --dns-damage-test` | ✅ рабочий резолвер возвращается; требует прав root |
+| Механизм DNS на macOS: применение и восстановление | `native/build/macos-arm64/helper/zae-helper --dns-selftest` | ✅ адреса записываются и возвращаются; код 2, если слот DNS занят другим клиентом OpenVPN — проверка неприменима |
+| Механизм DNS: запасные резолверы | `native/build/macos-arm64/helper/zae-helper --dns-fallback-test` | ✅ система разрешает имена при недостижимом первом резолвере; код 2 — проверка неприменима |
+| Механизм DNS: устойчивость к потере DNS | `sudo native/build/macos-arm64/helper/zae-helper --dns-damage-test` | ✅ рабочий резолвер возвращается; требует прав root; код 2 — проверка неприменима |
 | Владение настройками DNS | `native/build/macos-arm64/helper/zae-helper --dns-ownership` | ✅ видно, чьи адреса стоят в системе: `ours`, `reset`, `foreign`; также `conflict` — занят ли слот посторонним клиентом |
 | Уступка слота DNS постороннему клиенту | `native/build/macos-arm64/helper/zae-helper --dns-apply 10.8.0.1` | ✅ код 2 и «слот DNS занят другим клиентом OpenVPN», если слот держит посторонний клиент; настройки при этом не меняются |
 | Действующие резолверы системы | `native/build/macos-arm64/helper/zae-helper --dns-state` | ✅ строка `effective-servers` — адреса из вывода `scutil --dns` |

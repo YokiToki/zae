@@ -147,8 +147,13 @@ dns_works() {
 # Это не поломка ZAE, поэтому такие проверки отмечаются замечанием, а не
 # ошибкой.
 dns_conflict() {
-  grep -q 'управляет другим клиентом OpenVPN' "$1" 2>/dev/null \
-    || grep -q 'изменены другим клиентом' "$1" 2>/dev/null
+  # Формулировки в журнале модуля DNS:
+  #   «настройками DNS управляет другой клиент OpenVPN» — слот занят,
+  #   адреса не применяются;
+  #   «настройки DNS изменены другим клиентом OpenVPN» — адреса ZAE были
+  #   вытеснены посторонним клиентом.
+  grep -q 'управляет другой клиент OpenVPN' "$1" 2>/dev/null \
+    || grep -q 'изменены другим клиентом OpenVPN' "$1" 2>/dev/null
 }
 
 # --- Ответ на OTP-challenge -------------------------------------------------
@@ -233,8 +238,15 @@ pass "исходный DNS работает (сервис: ${DNS_BEFORE:-DHCP})"
 echo "Проверки модуля DNS"
 
 for dns_check in --dns-selftest --dns-fallback-test --dns-damage-test; do
-  if "${HELPER}" "${dns_check}" > "${LOG_DIR}/dns-check.log" 2>&1; then
+  "${HELPER}" "${dns_check}" > "${LOG_DIR}/dns-check.log" 2>&1
+  dns_check_status=$?
+  if [[ "${dns_check_status}" -eq 0 ]]; then
     pass "проверка ${dns_check} пройдена"
+  elif [[ "${dns_check_status}" -eq 2 ]]; then
+    # Проверка неприменима: слот DNS держит посторонний клиент OpenVPN.
+    # Это не поломка ZAE — наоборот, это её штатное поведение.
+    notice "проверка ${dns_check} неприменима (слот DNS занят другим клиентом OpenVPN)"
+    sed 's/^/       /' "${LOG_DIR}/dns-check.log" || true
   else
     fail "проверка ${dns_check} не пройдена"
     sed 's/^/       /' "${LOG_DIR}/dns-check.log" || true
@@ -326,13 +338,23 @@ ACTIVE_LOG="${LOG_DIR}/parallel.log"
 
 echo "Сценарий 6.2: два одновременных соединения"
 
+# Число подключённых соединений.
+#
+# Функция печатает число, а не статус команды: статус нужен ожиданию,
+# а число — проверке результата. Раньше обе задачи решались одной
+# функцией, и та возвращала либо пустое значение, либо статус.
 connected_count() {
-  # Статус команды не должен теряться: иначе ожидание подключения
-  # завершается сразу же, не дождавшись соединений.
-  grep -c '\] состояние=2 ' "${ACTIVE_LOG}" >/dev/null 2>&1
+  grep -c '\] состояние=2 ' "${ACTIVE_LOG}" 2>/dev/null || true
 }
 
-if ! wait_for 45 connected_count; then
+# Оба соединения подключены.
+both_connected() {
+  local count
+  count="$(connected_count)"
+  [[ "${count}" -ge 2 ]]
+}
+
+if ! wait_for 45 both_connected; then
   if grep -q "utun_error" "${LOG_DIR}/parallel.log"; then
     fail "туннели не поднялись: $(grep -m1 -o 'utun_error.*' "${LOG_DIR}/parallel.log" || true)"
   else
@@ -356,7 +378,7 @@ else
   fail "ожидалось два новых интерфейса utun, найдено ${NEW_COUNT}"
 fi
 
-CONNECTED=$(connected_count)
+CONNECTED="$(connected_count)"
 if [[ "${CONNECTED}" -ge 2 ]]; then
   pass "оба соединения подключены одновременно"
 else
@@ -439,7 +461,11 @@ fi
 # Ядро должно применить DNS ровно один раз: дополнительная сессия не
 # трогает глобальный слот.
 SETDNS_COUNT=$(grep -c 'ZaeMacDNS: применение DNS выполнено' "${ACTIVE_LOG}" 2>/dev/null || true)
-if [[ "${SETDNS_COUNT}" -eq 1 ]]; then
+if [[ "${DNS_CONFLICT}" -eq 1 ]]; then
+  # Слот DNS держит посторонний клиент: ZAE ничего не применяла, поэтому
+  # и записей о применении в журнале нет. Это ожидаемое поведение.
+  notice "адреса DNS не применялись: слот занят другим клиентом OpenVPN"
+elif [[ "${SETDNS_COUNT}" -eq 1 ]]; then
   pass "DNS применила только основная сессия (одна запись в журнале)"
 else
   fail "ожидалась одна запись о применении DNS в журнале, найдено ${SETDNS_COUNT}"
