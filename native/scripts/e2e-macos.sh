@@ -247,6 +247,16 @@ section "Сведения о туннеле"
 # Помощник сообщает, какой именно туннель он поднял: имя интерфейса,
 # адреса, маршруты, DNS. Проверки дальше опираются на эти сведения, а не на
 # «любой utun»: на машине могут работать другие клиенты OpenVPN.
+#
+# Сырой ответ помощника сохраняется: по нему видно, что именно он
+# сообщил и что он сообщил вообще — пустой ответ и ответ без полей
+# выглядят снаружи одинаково.
+RAW_STATE=/tmp/zae-e2e-state.log
+sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc state "${SESSION_ID}" \
+    --socket "${SOCKET}" >"${RAW_STATE}" 2>&1 || true
+log "Сырой ответ помощника (${RAW_STATE}):"
+sed 's/^/    /' "${RAW_STATE}"
+
 TUN_IFACE="$(ipc_field "${SESSION_ID}" tunnelInterface)"
 TUN_ADDRESSES="$(ipc_field "${SESSION_ID}" tunnelAddresses)"
 TUN_DNS_SERVERS="$(ipc_field "${SESSION_ID}" tunnelDnsServers)"
@@ -506,6 +516,33 @@ if sudo -u nobody "${HELPER_BIN}" --ipc ping --socket "${SOCKET}" >/dev/null 2>&
     check "посторонний пользователь отвергнут" no
 else
     check "посторонний пользователь отвергнут" yes
+fi
+
+section "Журнал помощника"
+# Журнал службы виден только root, а разбирать провал удобнее по нему.
+# Выгрузка идёт до удаления помощника: после удаления журнал остаётся,
+# но снимать его уже не с чем.
+HELPER_LOG=/var/log/zae-helper.log
+HELPER_LOG_COPY=/tmp/zae-e2e-helper.log
+if [ -r "${HELPER_LOG}" ]; then
+    cp "${HELPER_LOG}" "${HELPER_LOG_COPY}" 2>/dev/null || true
+elif [ -f "${HELPER_LOG}" ]; then
+    # Файл есть, но читать его может только root — а сценарий под root.
+    cat "${HELPER_LOG}" >"${HELPER_LOG_COPY}" 2>/dev/null || true
+fi
+if [ -s "${HELPER_LOG_COPY}" ]; then
+    log "Последние записи журнала помощника (${HELPER_LOG_COPY}):"
+    tail -40 "${HELPER_LOG_COPY}" | sed 's/^/    /'
+
+    # Сколько раз служба поднималась: перезапуск после падения или
+    # аварийного завершения виден по повторной записи о запуске сервера.
+    STARTS="$(grep -c "IPC-сервер запущен" "${HELPER_LOG_COPY}" 2>/dev/null || echo 0)"
+    log "Служба поднималась за прогон: ${STARTS} раз(а)"
+    if [ "${STARTS}" -gt 1 ]; then
+        log "    служба перезапускалась: сессии предыдущего экземпляра потеряны"
+    fi
+else
+    log "Журнал помощника недоступен: ${HELPER_LOG}"
 fi
 
 section "Удаление помощника"
