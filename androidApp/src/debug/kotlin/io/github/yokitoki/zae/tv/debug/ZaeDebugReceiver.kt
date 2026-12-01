@@ -3,8 +3,10 @@ package io.github.yokitoki.zae.tv.debug
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Base64
 import android.util.Log
 import io.github.yokitoki.zae.tv.vpn.ZaeVpnService
+import java.io.File
 
 /**
  * Отладочный получатель широковещательных сообщений для E2E-проверок.
@@ -28,6 +30,17 @@ class ZaeDebugReceiver : BroadcastReceiver() {
             ZaeVpnService.ACTION_CONNECT,
             ZaeVpnService.ACTION_DISCONNECT,
             -> {
+                // Профиль можно передать двумя способами: путём к файлу или
+                // прямо в broadcast. Второй способ удобнее: файл, выложенный
+                // через adb, недоступен приложению из-за прав доступа.
+                val inline = intent.getStringExtra(EXTRA_CONFIG_BASE64)
+                if (!inline.isNullOrBlank()) {
+                    val file = File(context.filesDir, "e2e.ovpn")
+                    file.writeBytes(Base64.decode(inline, Base64.DEFAULT))
+                    intent.putExtra(ZaeVpnService.EXTRA_CONFIG, file.absolutePath)
+                    Log.i(TAG, "Профиль записан в ${file.absolutePath}")
+                }
+
                 // Сервис поднимает foreground-режим в onStartCommand, поэтому
                 // запускается через startForegroundService. Android 12+
                 // запрещает запуск сервисов из фона, поэтому перед
@@ -61,5 +74,8 @@ class ZaeDebugReceiver : BroadcastReceiver() {
 
         /** Действие: вызвать системный колбэк отзыва разрешения VPN. */
         const val ACTION_REVOKE = "io.github.yokitoki.zae.tv.REVOKE"
+
+        /** Профиль в base64 — передаётся, когда файл недоступен приложению. */
+        const val EXTRA_CONFIG_BASE64 = "configBase64"
     }
 }

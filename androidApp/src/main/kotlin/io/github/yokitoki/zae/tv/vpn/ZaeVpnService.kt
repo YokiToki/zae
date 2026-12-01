@@ -7,10 +7,10 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
-import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.github.yokitoki.zae.tv.native.SocketProtector
+import io.github.yokitoki.zae.tv.native.TunnelFactory
 import io.github.yokitoki.zae.tv.native.ZaeNative
 import java.io.File
 import java.io.IOException
@@ -19,12 +19,17 @@ import java.io.IOException
  * Системный VPN-сервис Android.
  *
  * Сервис отвечает за три вещи:
- *  * создание тун-интерфейса через [VpnService.Builder] и передачу
- *    дескриптора в нативное ядро;
+ *  * создание тун-интерфейса через [VpnService.Builder] по конфигурации,
+ *    которую разобрало нативное ядро;
  *  * защиту транспортных сокетов ядра от маршрутизации через сам VPN
  *    (вызов [VpnService.protect]);
  *  * корректное завершение сессии при отзыве разрешения VPN
  *    ([onRevoke]) или уничтожении сервиса.
+ *
+ * Порядок работы задан ядром: сервер присылает push-опции, ядро их разбирает
+ * и только после этого просит создать интерфейс. Поэтому сервис не знает
+ * адресов, маршрутов и DNS заранее — они приходят в момент создания
+ * интерфейса, уже разобранными ядром.
  */
 class ZaeVpnService : VpnService() {
 
@@ -37,6 +42,9 @@ class ZaeVpnService : VpnService() {
         createNotificationChannel()
         // Пока сервис жив, транспортные сокеты ядра защищаются.
         SocketProtector.install { fd -> protect(fd) }
+        // Ядро создаёт интерфейс по разобранной конфигурации: сервис
+        // собирает VpnService.Builder из тех же данных.
+        TunnelFactory.install { config -> createInterface(config) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -68,19 +76,11 @@ class ZaeVpnService : VpnService() {
             return
         }
 
-        val spec = VpnSpec(
-            sessionName = "zae",
-            address = intent.getStringExtra(EXTRA_ADDRESS) ?: "10.8.0.2",
-            prefixLength = intent.getIntExtra(EXTRA_PREFIX, 24),
-            mtu = 1500,
-            dnsServers = intent.getStringExtra(EXTRA_DNS)?.let { listOf(it) } ?: emptyList(),
-            routes = listOf("0.0.0.0" to 0),
-            allowLocalLanAccess = true,
-        )
-
-        val id = startTunnel("e2e", config, spec)
+        // Адреса, маршруты и DNS придёт ядро: сервер присылает push-опции,
+        // ядро их разбирает и передаёт готовую конфигурацию сюда.
+        val id = startTunnel("e2e", config)
         if (id == null) {
-            Log.e(TAG, "Не удалось создать тун-интерфейс")
+            Log.e(TAG, "Не удалось запустить сессию")
             return
         }
         Log.i(TAG, "Сессия создана: $id")
@@ -192,6 +192,7 @@ class ZaeVpnService : VpnService() {
         stopSession()
         logThread?.interrupt()
         SocketProtector.remove()
+        TunnelFactory.remove()
         if (instance === this) {
             instance = null
         }
@@ -201,13 +202,15 @@ class ZaeVpnService : VpnService() {
     /**
      * Поднимает туннель по профилю.
      *
+     * Тун-интерфейс создаёт ядро: после разбора push-опций оно обращается к
+     * сервису через [TunnelFactory] и получает готовый дескриптор.
+     *
      * @param profileId идентификатор профиля.
      * @param config текст профиля `.ovpn`.
-     * @param spec параметры тун-интерфейса, вычисленные из профиля.
-     * @return идентификатор созданной сессии либо null, если не удалось
-     *   подготовить интерфейс.
+     * @return идентификатор созданной сессии либо null, если сессию не удалось
+     *   запустить.
      */
-    fun startTunnel(profileId: String, config: String, spec: VpnSpec): String? {
+    fun startTunnel(profileId: String, config: String): String? {
         stopSession()
 
         // Пакет должен быть «подготовлен» системой: без этого establish()
@@ -218,28 +221,125 @@ class ZaeVpnService : VpnService() {
             return null
         }
 
-        val builder = Builder()
-        builder.setSession(spec.sessionName)
-        builder.setMtu(spec.mtu)
-        builder.addAddress(spec.address, spec.prefixLength)
-        spec.dnsServers.forEach { builder.addDnsServer(it) }
-        spec.routes.forEach { (network, prefix) -> builder.addRoute(network, prefix) }
-        if (!spec.allowLocalLanAccess) {
-            builder.addDisallowedApplication(packageName)
-        }
-
-        val descriptor: ParcelFileDescriptor = builder.establish()
-            ?: return null
-
-        // Дескриптор передаётся нативному ядру: detachFd() отдаёт владение
-        // дескриптором, поэтому ParcelFileDescriptor закрывается без
-        // повторного закрытия того же дескриптора.
-        val fd = descriptor.detachFd()
-        descriptor.close()
-
-        val id = ZaeNative.createSession(profileId, config, fd)
+        val id = ZaeNative.createSession(profileId, config)
         sessionId = id
         return id
+    }
+
+    /**
+     * Создаёт тун-интерфейс по конфигурации, разобранной ядром.
+     *
+     * Вызывается из потока ядра: конфигурация приходит в JSON, собранном
+     * нативным слоем из push-опций сервера.
+     *
+     * @param config конфигурация туннеля в JSON.
+     * @return дескриптор интерфейса или -1, если создать интерфейс не удалось.
+     */
+    private fun createInterface(config: String): Int {
+        val parsed = try {
+            TunnelConfiguration.parse(config)
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Конфигурация туннеля не разобрана", e)
+            return -1
+        }
+
+        Log.i(TAG, "Конфигурация туннеля от ядра: ${parsed.describe()}")
+
+        if (parsed.addresses.isEmpty()) {
+            Log.e(TAG, "Ядро не прислало адрес тун-интерфейса")
+            return -1
+        }
+
+        return try {
+            val builder = Builder()
+            builder.setSession(if (parsed.sessionName.isNotEmpty()) parsed.sessionName else "zae")
+            if (parsed.mtu > 0) {
+                builder.setMtu(parsed.mtu)
+            }
+
+            for (address in parsed.addresses) {
+                if (isFamilyBlocked(parsed, address.ipv6)) continue
+                builder.addAddress(address.address, address.prefixLength)
+            }
+
+            // Маршруты: ядро уже отделило маршруты туннеля от исключаемых.
+            for (route in parsed.routes) {
+                if (isFamilyBlocked(parsed, route.ipv6)) continue
+                builder.addRoute(route.address, route.prefixLength)
+            }
+
+            // Исключение маршрутов появилось в Android только в API 33: на более
+            // старых системах исключить маршрут нечем, поэтому локальная сеть
+            // на них остаётся в туннеле.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                for (route in parsed.excludedRoutes) {
+                    val prefix = numericPrefix(route.address, route.prefixLength)
+                    if (prefix == null) {
+                        Log.w(TAG, "Исключаемый маршрут не разобран: ${route.address}/${route.prefixLength}")
+                        continue
+                    }
+                    builder.excludeRoute(prefix)
+                }
+            } else if (parsed.excludedRoutes.isNotEmpty()) {
+                Log.w(TAG, "Исключение локальной сети доступно только с Android 13")
+            }
+
+            for (dns in parsed.dnsServers) {
+                if (isFamilyBlocked(parsed, dns.ipv6)) continue
+                builder.addDnsServer(dns.address)
+            }
+            for (domain in parsed.searchDomains) {
+                builder.addSearchDomain(domain)
+            }
+
+            // Дескриптор интерфейса передаётся ядру: detachFd() отдаёт владение
+            // дескриптором, поэтому ParcelFileDescriptor закрывается без
+            // повторного закрытия того же дескриптора.
+            val descriptor = builder.establish() ?: return -1
+            val fd = descriptor.detachFd()
+            descriptor.close()
+            fd
+        } catch (e: IllegalArgumentException) {
+            Log.e(TAG, "Система отвергла конфигурацию туннеля", e)
+            -1
+        } catch (e: IllegalStateException) {
+            Log.e(TAG, "Система не смогла создать тун-интерфейс", e)
+            -1
+        }
+    }
+
+    /**
+     * Проверяет, запрещено ли ядром семейство адресов.
+     *
+     * Ядро запрещает семейство, когда сервер прислал `block-ipv4` или
+     * `block-ipv6`. Запрещённое семейство в интерфейс не добавляется: в
+     * Android трафик семейства, для которого не задано ни адреса, ни
+     * маршрута, ни DNS-сервера, блокируется системой и наружу не уходит.
+     *
+     * @param parsed конфигурация туннеля.
+     * @param ipv6 true, если элемент относится к IPv6.
+     * @return true, если семейство запрещено.
+     */
+    private fun isFamilyBlocked(parsed: TunnelConfiguration, ipv6: Boolean): Boolean {
+        val blocked = if (ipv6) parsed.blockIPv6 else parsed.blockIPv4
+        if (blocked) {
+            Log.i(TAG, "Семейство ${if (ipv6) "IPv6" else "IPv4"} заблокировано ядром")
+        }
+        return blocked
+    }
+
+    /**
+     * Собирает префикс маршрута из числового адреса.
+     *
+     * Имя хоста не принимается: адреса маршрутов всегда числовые, а разбор
+     * имени потребовал бы обращения к DNS.
+     *
+     * @return префикс либо null, если адрес не числовой.
+     */
+    private fun numericPrefix(address: String, prefixLength: Int): android.net.IpPrefix? = try {
+        android.net.IpPrefix(java.net.InetAddress.getByName(address), prefixLength)
+    } catch (e: java.net.UnknownHostException) {
+        null
     }
 
     /** Останавливает активную сессию. */
@@ -308,13 +408,6 @@ class ZaeVpnService : VpnService() {
         const val EXTRA_USER = "user"
         const val EXTRA_PASS = "pass"
         const val EXTRA_RESPONSE = "response"
-
-        /** Адрес тун-интерфейса и длина префикса. */
-        const val EXTRA_ADDRESS = "address"
-        const val EXTRA_PREFIX = "prefix"
-
-        /** DNS-сервер туннеля. */
-        const val EXTRA_DNS = "dns"
 
         /** Номер вида события «запрошены учётные данные». */
         const val KIND_AUTH_REQUIRED = "1"

@@ -1,11 +1,20 @@
 // JNI-обвязка ZAE для Android.
 //
-// Слой отдаёт Kotlin-стороне три вещи:
+// Слой отдаёт Kotlin-стороне четыре вещи:
 //   * управление сессиями (создать, остановить, ответить на запрос
 //     учётных данных);
 //   * очередь событий, которую Kotlin опрашивает фоновым корутином;
 //   * обратный вызов protect(fd) — ядро просит исключить транспортный
-//     сокет из маршрутизации через сам VPN.
+//     сокет из маршрутизации через сам VPN;
+//   * создание тун-интерфейса по конфигурации, которую разобрало ядро.
+//
+// Последний пункт — ключевой. Ядро OpenVPN 3 Core получает и разбирает
+// push-опции сервера, а платформенный адаптер применяет полученные
+// настройки к операционной системе. Разбор push-опций целиком лежит на
+// ядре: когда сервер прислал адреса, маршруты и DNS, ядро вызывает
+// tun_builder_establish(), и только тогда платформенный слой создаёт
+// интерфейс. Поэтому Android получает адреса, маршруты и DNS не из
+// intent-дополнений, а из разбора ядра.
 //
 // Обратные вызовы выполняются из потока ядра, который не привязан к JVM,
 // поэтому перед вызовом Java поток присоединяется к JVM через
@@ -15,16 +24,20 @@
 
 #include <android/log.h>
 
+#include <atomic>
+#include <chrono>
 #include <deque>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <unistd.h>
 
 #include "zae/core/session_manager.hpp"
+#include "zae/core/tunnel_config.hpp"
 
 namespace jni {
 /// Ссылка на JVM, сохранённая в JNI_OnLoad.
@@ -50,12 +63,17 @@ struct Registry {
 
 Registry& registry() {
     static Registry instance;
+    // На Android DNS задаётся каждому VPN-интерфейсу отдельно: общего
+    // слота системного DNS в системе нет.
+    instance.manager.setGlobalDnsSlot(false);
     return instance;
 }
 
 /// Глобальная ссылка на класс Kotlin, из которого вызывается protect(fd).
 jclass g_protectClass = nullptr;
 jmethodID g_protectMethod = nullptr;
+jmethodID g_protectReadyMethod = nullptr;
+jmethodID g_tunnelMethod = nullptr;
 
 /// Присоединяет текущий поток к JVM, если он ещё не присоединён.
 ///
@@ -90,34 +108,164 @@ std::string encodeEvent(const zae::core::SessionEvent& event) {
     return result;
 }
 
-/// Тун-интерфейс Android: дескриптор из ParcelFileDescriptor.detachFd().
+/// Пишет строку в системный журнал Android.
+void logInfo(const std::string& message) {
+    __android_log_print(ANDROID_LOG_INFO, kLogTag, "%s", message.c_str());
+}
+
+/// Готовность платформенного слоя: сервис VPN жив и может защищать сокеты.
+bool protectionReady() {
+    if (!g_protectClass || !g_protectReadyMethod) {
+        return false;
+    }
+
+    JNIEnv* env = nullptr;
+    const bool attached = attachThread(&env);
+    if (!env) {
+        return false;
+    }
+
+    const jboolean ready = env->CallStaticBooleanMethod(g_protectClass, g_protectReadyMethod);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    if (attached) {
+        jni::g_vm->DetachCurrentThread();
+    }
+    return ready == JNI_TRUE;
+}
+
+/// Защищает дескриптор транспортного сокета от маршрутизации через VPN.
 ///
-/// Владение дескриптором остаётся здесь: ядро оборачивает его в
-/// asio::posix::stream_descriptor без права закрытия, поэтому закрывает
-/// провайдер — ровно один раз.
-class FdTunProvider final : public zae::core::TunProvider {
+/// Возвращает false, если защита не удалась. Ошибка не fatal: транспортный
+/// сокет создаётся ядром раньше тун-интерфейса, и на этом этапе система
+/// может отказать. Повторная защита выполняется сразу после создания
+/// интерфейса, когда защита гарантированно доступна.
+bool protectSocket(int fd) {
+    if (!g_protectClass || !g_protectMethod) {
+        return false;
+    }
+
+    JNIEnv* env = nullptr;
+    const bool attached = attachThread(&env);
+    if (!env) {
+        return false;
+    }
+
+    const jboolean result = env->CallStaticBooleanMethod(g_protectClass, g_protectMethod, fd);
+    if (env->ExceptionCheck()) {
+        env->ExceptionDescribe();
+        env->ExceptionClear();
+    }
+    if (attached) {
+        jni::g_vm->DetachCurrentThread();
+    }
+    return result == JNI_TRUE;
+}
+
+/// Тун-интерфейс Android.
+///
+/// Ядро разбирает push-опции и передаёт их в establishConfig(). Адаптер
+/// переносит их в платформенно-нейтральную форму, сериализует в JSON и
+/// просит Kotlin собрать интерфейс через VpnService.Builder.
+class AndroidTunProvider final : public zae::core::TunProvider {
   public:
-    explicit FdTunProvider(int fd)
-        : fd_(fd) {}
+    explicit AndroidTunProvider(std::shared_ptr<std::atomic<int>> transportSocket)
+        : transportSocket_(std::move(transportSocket)) {}
 
-    ~FdTunProvider() override { teardown(); }
-
-    int establish() override {
-        if (fd_ < 0) {
+    /// Создаёт интерфейс по конфигурации, разобранной ядром.
+    ///
+    /// Возвращает дескриптор интерфейса или -1 при ошибке; в error записывается
+    /// описание причины.
+    int establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) override {
+        zae::core::EffectiveTunnelConfig config;
+        if (!zae::core::effectiveTunnelConfig(capture, config, error)) {
             return -1;
         }
-        return fd_;
+
+        logInfo("эффективная конфигурация туннеля: " + config.describe());
+
+        const std::string json = zae::core::effectiveTunnelConfigToJson(config);
+        const int fd = createInterface(json, error);
+        if (fd < 0) {
+            return -1;
+        }
+
+        // Транспортный сокет ядро создало раньше интерфейса: на тот момент
+        // защита могла не сработать. Повторяем её сейчас, когда интерфейс
+        // существует. Без этого пакеты сервера ушли бы в собственный туннель.
+        const int transport = transportSocket_ ? transportSocket_->load() : -1;
+        if (transport >= 0) {
+            if (!protectSocket(transport)) {
+                ::close(fd);
+                if (error) {
+                    *error = "не удалось исключить транспортный сокет из маршрутизации через VPN";
+                }
+                return -1;
+            }
+        }
+
+        return fd;
     }
 
-    void teardown() noexcept override {
-        if (fd_ >= 0) {
-            ::close(fd_);
-            fd_ = -1;
-        }
-    }
+    /// Освобождает интерфейс, если он ещё не был передан ядру.
+    ///
+    /// Дескриптор, переданный ядру, закрывает само ядро: в режиме NO_RETAIN
+    /// он переходит в ScopedFD ядра, поэтому закрывать его здесь нельзя —
+    /// получится двойное закрытие. Путь до передачи ядру (ошибка создания
+    /// интерфейса) закрывается на стороне провайдера.
+    void teardown() noexcept override {}
 
   private:
-    int fd_;
+    /// Просит Kotlin создать интерфейс по конфигурации в JSON.
+    int createInterface(const std::string& json, std::string* error) {
+        if (!g_protectClass || !g_tunnelMethod) {
+            if (error) {
+                *error = "платформенный слой Android не инициализирован";
+            }
+            return -1;
+        }
+
+        JNIEnv* env = nullptr;
+        const bool attached = attachThread(&env);
+        if (!env) {
+            if (error) {
+                *error = "не удалось подключить поток ядра к JVM";
+            }
+            return -1;
+        }
+
+        jstring payload = env->NewStringUTF(json.c_str());
+        const jint fd = env->CallStaticIntMethod(g_protectClass, g_tunnelMethod, payload);
+        if (env->ExceptionCheck()) {
+            env->ExceptionDescribe();
+            env->ExceptionClear();
+            env->DeleteLocalRef(payload);
+            if (attached) {
+                jni::g_vm->DetachCurrentThread();
+            }
+            if (error) {
+                *error = "платформенный слой Android не смог создать тун-интерфейс";
+            }
+            return -1;
+        }
+        env->DeleteLocalRef(payload);
+        if (attached) {
+            jni::g_vm->DetachCurrentThread();
+        }
+
+        if (fd < 0) {
+            if (error) {
+                *error = "платформенный слой Android не смог создать тун-интерфейс";
+            }
+            return -1;
+        }
+        return static_cast<int>(fd);
+    }
+
+    /// Дескриптор транспортного сокета текущей сессии.
+    std::shared_ptr<std::atomic<int>> transportSocket_;
 };
 
 } // namespace
@@ -132,47 +280,46 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_nativeVersion(JNIEnv* env, jclas
 JNIEXPORT jstring JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclass,
                                                                jstring profileId,
-                                                               jstring config,
-                                                               jint tunFd) {
+                                                               jstring config) {
     const char* profile = env->GetStringUTFChars(profileId, nullptr);
     const char* configuration = env->GetStringUTFChars(config, nullptr);
 
     auto queue = std::make_shared<EventQueue>();
+
+    // Дескриптор транспортного сокета, который ядро попросит защитить.
+    auto transportSocket = std::make_shared<std::atomic<int>>(-1);
+
     zae::core::SessionOptions options;
     // На Android транспортный сокет обязан быть исключён из маршрутизации
     // через сам VPN, иначе соединение с сервером не установится.
     options.requireSocketProtect = true;
 
-    if (tunFd >= 0) {
-        options.tun = std::make_shared<FdTunProvider>(static_cast<int>(tunFd));
-    }
-
     // Защита транспортных сокетов: ядро вызывает обратный вызов из своего
     // потока, поэтому здесь обращаемся к Kotlin через JNI.
-    options.protect = [](int fd, const std::string& remote, bool ipv6) -> bool {
+    //
+    // Транспортный сокет ядро создаёт раньше тун-интерфейса, поэтому сразу
+    // после старта сервиса защита может ещё не работать. Делаем несколько
+    // попыток с паузой; если защита так и не удалась, соединение падает —
+    // незащищённый сокет ушёл бы в собственный туннель.
+    options.protect = [transportSocket](int fd, const std::string& remote, bool ipv6) -> bool {
         (void)remote;
         (void)ipv6;
 
-        if (!g_protectClass || !g_protectMethod) {
-            return false;
+        transportSocket->store(fd);
+
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            if (protectionReady() && protectSocket(fd)) {
+                return true;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
 
-        JNIEnv* env = nullptr;
-        const bool attached = attachThread(&env);
-        if (!env) {
-            return false;
-        }
-
-        const jboolean result = env->CallStaticBooleanMethod(g_protectClass, g_protectMethod, fd);
-        if (env->ExceptionCheck()) {
-            env->ExceptionDescribe();
-            env->ExceptionClear();
-        }
-        if (attached) {
-            jni::g_vm->DetachCurrentThread();
-        }
-        return result == JNI_TRUE;
+        logInfo("не удалось защитить транспортный сокет от маршрутизации через VPN");
+        return false;
     };
+
+    // Интерфейс создаёт платформенный слой по конфигурации ядра.
+    options.tun = std::make_shared<AndroidTunProvider>(transportSocket);
 
     std::string id;
     {
@@ -349,6 +496,9 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_nativeInit(JNIEnv* env, jclass c
     }
     g_protectClass = static_cast<jclass>(env->NewGlobalRef(clazz));
     g_protectMethod = env->GetStaticMethodID(g_protectClass, "protectSocket", "(I)Z");
+    g_protectReadyMethod = env->GetStaticMethodID(g_protectClass, "socketProtectorReady", "()Z");
+    g_tunnelMethod = env->GetStaticMethodID(g_protectClass, "createTunnelInterface",
+                                            "(Ljava/lang/String;)I");
 }
 
 } // extern "C"

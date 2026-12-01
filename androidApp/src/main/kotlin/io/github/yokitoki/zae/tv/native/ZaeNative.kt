@@ -5,8 +5,9 @@ package io.github.yokitoki.zae.tv.native
  *
  * Нативная часть реализует один и тот же контракт на всех платформах:
  * создание сессии, передача учётных данных, опрос событий и статистики.
- * Обратный вызов [protectSocket] ядро использует, чтобы исключить
- * транспортный сокет из маршрутизации через сам VPN.
+ * Обратные вызовы [protectSocket] и [createTunnelInterface] ядро
+ * использует, чтобы исключить транспортный сокет из маршрутизации через
+ * VPN и создать тун-интерфейс по разобранным push-опциям.
  */
 object ZaeNative {
 
@@ -19,20 +20,23 @@ object ZaeNative {
     @JvmStatic
     external fun nativeVersion(): String
 
-    /** Регистрирует класс для обратного вызова [protectSocket]. */
+    /** Регистрирует класс для обратных вызовов ядра. */
     @JvmStatic
     external fun nativeInit()
 
     /**
      * Создаёт сессию и запускает подключение.
      *
+     * Тун-интерфейс ядро создаёт само через [createTunnelInterface]: к этому
+     * моменту push-опции сервера уже разобраны, и платформенный слой получает
+     * готовую конфигурацию туннеля.
+     *
      * @param profileId идентификатор профиля.
      * @param config текст профиля `.ovpn`.
-     * @param tunFd дескриптор тун-интерфейса или -1, если ядро создаёт его само.
      * @return идентификатор созданной сессии.
      */
     @JvmStatic
-    external fun createSession(profileId: String, config: String, tunFd: Int): String
+    external fun createSession(profileId: String, config: String): String
 
     /** Останавливает сессию. */
     @JvmStatic
@@ -68,6 +72,25 @@ object ZaeNative {
      */
     @JvmStatic
     fun protectSocket(fd: Int): Boolean = SocketProtector.protect(fd)
+
+    /**
+     * Сообщает ядру, готов ли платформенный слой защищать сокеты.
+     *
+     * Транспортный сокет ядро создаёт раньше тун-интерфейса, поэтому
+     * защита в этот момент может быть ещё недоступна.
+     */
+    @JvmStatic
+    fun socketProtectorReady(): Boolean = SocketProtector.isReady()
+
+    /**
+     * Вызывается ядром из своего потока, когда разобранная конфигурация
+     * туннеля готова и нужно создать интерфейс.
+     *
+     * @param config конфигурация туннеля в JSON.
+     * @return дескриптор интерфейса или -1 при ошибке.
+     */
+    @JvmStatic
+    fun createTunnelInterface(config: String): Int = TunnelFactory.create(config)
 }
 
 /**
@@ -91,6 +114,9 @@ object SocketProtector {
     fun remove() {
         protector = null
     }
+
+    /** Готов ли платформенный слой защищать сокеты. */
+    fun isReady(): Boolean = protector != null
 
     /** Защищает дескриптор сокета от маршрутизации через VPN. */
     fun protect(fd: Int): Boolean = protector?.invoke(fd) ?: false
