@@ -168,6 +168,18 @@ enum class FieldId : std::uint16_t {
     BytesIn = 16,
     /// Отправлено байт (uint64).
     BytesOut = 17,
+    /// Имя интерфейса туннеля (строка).
+    TunnelInterface = 18,
+    /// Состояние системного DNS: applied, conflict, split или none (строка).
+    TunnelDnsState = 19,
+    /// Адреса DNS туннеля через запятую (строка).
+    TunnelDnsServers = 20,
+    /// Адреса тун-интерфейса через запятую (строка).
+    TunnelAddresses = 21,
+    /// Маршруты туннеля через запятую (строка).
+    TunnelRoutes = 22,
+    /// MTU тун-интерфейса (uint32).
+    TunnelMtu = 23,
 };
 
 /// Состояния сессии в протоколе.

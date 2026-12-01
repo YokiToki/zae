@@ -109,6 +109,8 @@ CI.
 | Политика переподключения | `./gradlew :shared:desktopTest` | ✅ минимальная пауза, увеличение паузы, предел попыток, сброс после успеха |
 | Проверка идентификатора подключившегося | `native/build/macos-arm64/ipc/zae_ipc_test peer-uid-check` | ✅ разрешённый пользователь принят, посторонний отклонён с объяснением причины |
 | Сквозной сценарий на macOS | `sudo native/scripts/e2e-macos.sh [профиль.ovpn]` | ⚠️ требует root: установка помощника, подключение через защищённый IPC, состояние и трафик, аварийное завершение помощника и восстановление сети, отказ постороннему пользователю, удаление |
+| Сведения о поднятом туннеле в IPC | `native/build/macos-arm64/ipc/zae_ipc_test client-sessions` | ✅ имя интерфейса, состояние системного DNS, адреса DNS, адреса и маршруты туннеля, MTU передаются клиенту |
+| Сведения о туннеле в выводе помощника | `zae-helper --ipc state <сессия> --socket /var/run/zae/helper.sock` | ✅ поля `tunnelInterface`, `tunnelDnsState`, `tunnelDnsServers`, `tunnelAddresses`, `tunnelRoutes`, `tunnelMtu` |
 | Установка и удаление помощника | `sudo native/scripts/install-helper.sh` / `--uninstall` | ⚠️ требует прав root; скрипт проверяет права каталога, владельца и права сокета, а после удаления — отсутствие службы и сокета |
 | Проверка установленной службы | `sudo native/scripts/verify-helper.sh` | ⚠️ требует прав root; проверяет перезапуск после `kill -9`, отказ постороннему пользователю и восстановление DNS |
 | Жизненный цикл VPN-сервиса | `tools/ovpn-test-server/tests/android-service-lifecycle.sh <профиль>` | ✅ foreground-уведомление, тун-интерфейс, смена сети, kill switch с блокировкой трафика, отзыв VPN |

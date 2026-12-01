@@ -30,6 +30,22 @@ std::string uidToString(uid_t uid) {
     return std::to_string(static_cast<unsigned long long>(uid));
 }
 
+/// Соединяет строки списка через запятую.
+///
+/// Так списки адресов и маршрутов передаются одним строковым полем: протокол
+/// версии 1 не имеет типизированных массивов, а разбор по запятой однозначен
+/// для адресов и маршрутов.
+std::string joinStrings(const std::vector<std::string>& values) {
+    std::string result;
+    for (const auto& value : values) {
+        if (!result.empty()) {
+            result += ',';
+        }
+        result += value;
+    }
+    return result;
+}
+
 } // namespace
 
 struct IpcServer::Impl {
@@ -439,6 +455,16 @@ struct IpcServer::Impl {
         setUint32(response, FieldId::SessionState, static_cast<std::uint32_t>(session.state));
         setUint64(response, FieldId::BytesIn, session.bytesIn);
         setUint64(response, FieldId::BytesOut, session.bytesOut);
+
+        // Сведения о туннеле: без них клиент не может отличить туннель ZAE
+        // от других туннелей на той же машине.
+        setString(response, FieldId::TunnelInterface, session.tunnel.interfaceName);
+        setString(response, FieldId::TunnelDnsState, session.tunnel.dnsState);
+        setString(response, FieldId::TunnelDnsServers,
+                  joinStrings(session.tunnel.dnsServers));
+        setString(response, FieldId::TunnelAddresses, joinStrings(session.tunnel.addresses));
+        setString(response, FieldId::TunnelRoutes, joinStrings(session.tunnel.routes));
+        setUint32(response, FieldId::TunnelMtu, session.tunnel.mtu);
     }
 };
 

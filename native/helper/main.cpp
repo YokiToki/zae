@@ -642,6 +642,18 @@ const char* sessionStateText(zae::ipc::SessionStateKind state) {
     }
 }
 
+/// Соединяет значения списка через запятую.
+std::string joinValues(const std::vector<std::string>& values) {
+    std::string result;
+    for (const auto& value : values) {
+        if (!result.empty()) {
+            result += ',';
+        }
+        result += value;
+    }
+    return result;
+}
+
 /// Выводит сведения о сессии в виде «поле=значение».
 ///
 /// Формат разбирается скриптами проверки, поэтому он устойчив:
@@ -652,6 +664,14 @@ void printSession(const zae::ipc::SessionInfo& session) {
     std::cout << "state=" << sessionStateText(session.state) << '\n';
     std::cout << "bytesIn=" << session.bytesIn << '\n';
     std::cout << "bytesOut=" << session.bytesOut << '\n';
+    // Сведения о туннеле: по имени интерфейса и адресам проверки понимают,
+    // какой именно туннель поднят приложением.
+    std::cout << "tunnelInterface=" << session.tunnel.interfaceName << '\n';
+    std::cout << "tunnelDnsState=" << session.tunnel.dnsState << '\n';
+    std::cout << "tunnelDnsServers=" << joinValues(session.tunnel.dnsServers) << '\n';
+    std::cout << "tunnelAddresses=" << joinValues(session.tunnel.addresses) << '\n';
+    std::cout << "tunnelRoutes=" << joinValues(session.tunnel.routes) << '\n';
+    std::cout << "tunnelMtu=" << session.tunnel.mtu << '\n';
 }
 
 /// Режим клиента защищённого IPC: обмен с помощником от имени

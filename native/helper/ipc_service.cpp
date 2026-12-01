@@ -124,6 +124,17 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
             const auto stats = session->stats();
             info.bytesIn = stats.bytesIn;
             info.bytesOut = stats.bytesOut;
+
+            // Сведения о туннеле: клиент по ним отличает туннель ZAE от
+            // других туннелей, поднятых на той же машине.
+            const auto tunnel = session->tunnelInfo();
+            info.tunnel.interfaceName = tunnel.interfaceName;
+            info.tunnel.dnsState = tunnel.dnsState;
+            info.tunnel.dnsServers = tunnel.dnsServers;
+            info.tunnel.addresses = tunnel.addresses;
+            info.tunnel.routes = tunnel.routes;
+            info.tunnel.mtu = static_cast<std::uint32_t>(tunnel.mtu > 0 ? tunnel.mtu : 0);
+
             result.push_back(std::move(info));
         }
 

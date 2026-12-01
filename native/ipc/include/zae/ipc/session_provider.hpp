@@ -17,6 +17,27 @@
 
 namespace zae::ipc {
 
+/// Сведения о поднятом туннеле в терминах IPC.
+struct TunnelState {
+    /// Имя интерфейса туннеля.
+    std::string interfaceName;
+
+    /// Состояние системного DNS: applied, conflict, split или none.
+    std::string dnsState;
+
+    /// Адреса DNS туннеля.
+    std::vector<std::string> dnsServers;
+
+    /// Адреса тун-интерфейса.
+    std::vector<std::string> addresses;
+
+    /// Маршруты туннеля.
+    std::vector<std::string> routes;
+
+    /// MTU тун-интерфейса.
+    std::uint32_t mtu = 0;
+};
+
 /// Сведения об активной сессии.
 struct SessionInfo {
     /// Идентификатор сессии.
@@ -33,6 +54,13 @@ struct SessionInfo {
 
     /// Отправлено байт.
     std::uint64_t bytesOut = 0;
+
+    /// Сведения о поднятом туннеле.
+    ///
+    /// Пустые значения означают, что туннель ещё не поднят. По имени
+    /// интерфейса и адресам туннеля клиент отличает туннель ZAE от других
+    /// туннелей, поднятых на той же машине.
+    TunnelState tunnel;
 };
 
 /// Параметры подключения, переданные клиентом.

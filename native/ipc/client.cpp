@@ -6,6 +6,26 @@
 namespace zae::ipc {
 namespace {
 
+/// Разделяет список значений, переданных через запятую.
+std::vector<std::string> splitList(const std::vector<std::uint8_t>& value) {
+    std::vector<std::string> result;
+    std::string current;
+    for (const auto byte : value) {
+        if (byte == ',') {
+            if (!current.empty()) {
+                result.push_back(current);
+            }
+            current.clear();
+            continue;
+        }
+        current += static_cast<char>(byte);
+    }
+    if (!current.empty()) {
+        result.push_back(current);
+    }
+    return result;
+}
+
 /// Разбирает список сессий из тела ответа.
 ///
 /// Поля сессий идут подряд: идентификатор начинает новую сессию,
@@ -56,6 +76,42 @@ std::vector<SessionInfo> parseSessions(const Frame& frame) {
                     value = (value << 8) | byte;
                 }
                 current.bytesOut = value;
+            }
+            break;
+        case FieldId::TunnelInterface:
+            if (hasCurrent) {
+                current.tunnel.interfaceName =
+                    std::string(field.value.begin(), field.value.end());
+            }
+            break;
+        case FieldId::TunnelDnsState:
+            if (hasCurrent) {
+                current.tunnel.dnsState =
+                    std::string(field.value.begin(), field.value.end());
+            }
+            break;
+        case FieldId::TunnelDnsServers:
+            if (hasCurrent) {
+                current.tunnel.dnsServers = splitList(field.value);
+            }
+            break;
+        case FieldId::TunnelAddresses:
+            if (hasCurrent) {
+                current.tunnel.addresses = splitList(field.value);
+            }
+            break;
+        case FieldId::TunnelRoutes:
+            if (hasCurrent) {
+                current.tunnel.routes = splitList(field.value);
+            }
+            break;
+        case FieldId::TunnelMtu:
+            if (hasCurrent && field.value.size() == 4) {
+                const auto value = (static_cast<std::uint32_t>(field.value[0]) << 24) |
+                                   (static_cast<std::uint32_t>(field.value[1]) << 16) |
+                                   (static_cast<std::uint32_t>(field.value[2]) << 8) |
+                                   static_cast<std::uint32_t>(field.value[3]);
+                current.tunnel.mtu = value;
             }
             break;
         default:

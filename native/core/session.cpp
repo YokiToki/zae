@@ -26,6 +26,7 @@
 #include "zae/core/config_validator.hpp"
 #include "zae/core/event_dispatcher.hpp"
 #include "zae/core/event_ring.hpp"
+#include "zae/core/tunnel_config.hpp"
 
 #include <openvpn/common/base64.hpp>
 #include <openvpn/common/platform.hpp>
@@ -429,13 +430,65 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
             emitError("ядро не передало конфигурацию туннеля");
             return -1;
         }
+
+        // Разбор push-опций выполняется до применения: адаптер может
+        // забрать DNS-опции из накопленной конфигурации (так делает
+        // адаптер macOS), и после применения в ней их уже не будет.
+        EffectiveTunnelConfig config;
+        std::string configError;
+        const bool hasConfig = effectiveTunnelConfig(*capture_, config, &configError);
+
         std::string error;
         const int fd = tun_->establishConfig(*capture_, &error);
         if (fd < 0) {
             emitError(error.empty() ? "не удалось создать тун-интерфейс" : error);
             return -1;
         }
+
+        // Туннель поднят: сохраняем сведения о нём для диагностики и для
+        // проверок, которым важно отличать туннель ZAE от других туннелей
+        // на той же машине.
+        {
+            std::lock_guard<std::mutex> lock(infoMutex_);
+            info_ = TunnelInfo{};
+            if (hasConfig) {
+                for (const auto& address : config.addresses) {
+                    info_.addresses.push_back(address.address + "/" +
+                                              std::to_string(address.prefixLength));
+                }
+                for (const auto& route : config.routes) {
+                    info_.routes.push_back(route.address + "/" +
+                                           std::to_string(route.prefixLength));
+                }
+                for (const auto& route : config.excludedRoutes) {
+                    info_.excludedRoutes.push_back(route.address + "/" +
+                                                  std::to_string(route.prefixLength));
+                }
+                for (const auto& server : config.dnsServers) {
+                    info_.dnsServers.push_back(server.address);
+                }
+                info_.searchDomains = config.searchDomains;
+                info_.remoteAddress = config.remoteAddress;
+                info_.mtu = config.mtu;
+                info_.rerouteGateway = config.rerouteGateway;
+            }
+            const PlatformTunnelState platform = tun_->platformState();
+            info_.interfaceName = platform.interfaceName;
+            info_.dnsState = platform.dnsState;
+            if (!platform.dnsServers.empty()) {
+                // Адаптер применяет к системе именно эти адреса: они
+                // отфильтрованы по правилам операционной системы.
+                info_.dnsServers = platform.dnsServers;
+            }
+        }
+
         return fd;
+    }
+
+    /// Сведения о поднятом туннеле.
+    TunnelInfo tunnelInfo() const {
+        std::lock_guard<std::mutex> lock(infoMutex_);
+        return info_;
     }
 
     void tun_builder_teardown(bool disconnect) override {
@@ -465,6 +518,12 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
 
     /// Конфигурация туннеля, накопленная из обратных вызовов ядра.
     openvpn::TunBuilderCapture::Ptr capture_;
+
+    /// Сведения о поднятом туннеле.
+    ///
+    /// Заполняются при создании тун-интерфейса, читаются из потока IPC.
+    mutable std::mutex infoMutex_;
+    TunnelInfo info_;
 
     std::atomic<bool> dynamicChallenge_{false};
     std::atomic<bool> authFailed_{false};
@@ -1006,6 +1065,18 @@ TrafficStats Session::stats() const noexcept {
 
 int Session::authAttempts() const noexcept {
     return impl_->authAttempts.load();
+}
+
+TunnelInfo Session::tunnelInfo() const noexcept {
+    std::shared_ptr<CoreClient> current;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        current = impl_->client;
+    }
+    if (current) {
+        return current->tunnelInfo();
+    }
+    return TunnelInfo{};
 }
 
 std::vector<std::string> Session::journalEntries() {

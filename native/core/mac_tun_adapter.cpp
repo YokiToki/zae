@@ -20,8 +20,10 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <utility>
+#include <vector>
 
 #include <unistd.h>
 
@@ -91,6 +93,15 @@ struct MacTunAdapter::Impl {
 
     /// Описание применённых настроек DNS.
     std::string dnsDescription;
+
+    /// Состояние системного DNS: applied, conflict, split или none.
+    std::string dnsState = "none";
+
+    /// Адреса DNS, объявленные сервером для туннеля.
+    std::vector<std::string> dnsServers;
+
+    /// Защищает состояние: его читает поток IPC, а пишет поток соединения.
+    mutable std::mutex mutex;
 };
 
 MacTunAdapter::MacTunAdapter()
@@ -180,12 +191,25 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
             return -1;
         }
 
-        impl_->dnsApplied = true;
+        // Слот DNS может принадлежать постороннему клиенту OpenVPN: в этом
+        // случае ZAE уступил слот и системные настройки не менялись. Это
+        // различие важно для диагностики: туннель работает, но имена
+        // разрешает системный резолвер.
+        const bool conflict = macdns::conflictDetected();
+        impl_->dnsApplied = !conflict;
         impl_->dnsDescription = macdns::describe();
+        impl_->dnsState = conflict ? "conflict" : "applied";
     } else if (hasDns) {
         impl_->dnsDescription = "split-DNS: системные настройки не изменялись";
+        impl_->dnsState = "split";
     } else {
         impl_->dnsDescription = "сервер не прислал адреса DNS";
+        impl_->dnsState = "none";
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->dnsServers = dnsSettings.servers;
     }
 
     return fd;
@@ -233,6 +257,18 @@ std::string MacTunAdapter::describe() const {
     return result;
 }
 
+PlatformTunnelState MacTunAdapter::platformState() const {
+    PlatformTunnelState state;
+    if (!impl_) {
+        return state;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    state.interfaceName = impl_->ifaceName;
+    state.dnsState = impl_->dnsState;
+    state.dnsServers = impl_->dnsServers;
+    return state;
+}
+
 } // namespace zae::core
 
 #else // !__APPLE__
@@ -260,6 +296,10 @@ void MacTunAdapter::teardown() noexcept {
 
 std::string MacTunAdapter::describe() const {
     return std::string();
+}
+
+PlatformTunnelState MacTunAdapter::platformState() const {
+    return {};
 }
 
 } // namespace zae::core

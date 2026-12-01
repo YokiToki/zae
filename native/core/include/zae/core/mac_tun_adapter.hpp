@@ -42,6 +42,13 @@ class MacTunAdapter final : public TunProvider {
     /// Описание применённых настроек (для журналов и диагностики).
     std::string describe() const;
 
+    /// Сведения о настройках, применённых к системе.
+    ///
+    /// Содержат имя созданного интерфейса, состояние системного DNS и
+    /// адреса DNS туннеля. По ним проверки и диагностика отличают туннель
+    /// ZAE от других туннелей, поднятых на той же машине.
+    PlatformTunnelState platformState() const override;
+
   private:
     struct Impl;
     Impl* impl_;

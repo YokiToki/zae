@@ -41,6 +41,17 @@ FAILED=0
 DNS_SNAPSHOT=""
 ROUTE_SNAPSHOT=""
 
+# Сведения о туннеле, о которых сообщил помощник.
+#
+# Проверки опираются именно на них, а не на «любой utun» и не на «системный
+# DNS»: на машине могут работать другие клиенты OpenVPN, и их туннели и
+# настройки DNS не имеют отношения к ZAE.
+TUN_IFACE=""
+TUN_ADDRESSES=""
+TUN_DNS_SERVERS=""
+TUN_DNS_STATE=""
+TUN_MTU=""
+
 log() {
     printf '%s\n' "$*"
 }
@@ -70,22 +81,63 @@ ipc_field() {
 }
 
 snapshot_network() {
-    DNS_SNAPSHOT="$(scutil --dns 2>/dev/null)"
+    DNS_SNAPSHOT="$(dns_servers)"
     ROUTE_SNAPSHOT="$(netstat -rn -f inet 2>/dev/null)"
+}
+
+# Печатает отсортированный список адресов DNS-серверов системы.
+dns_servers() {
+    scutil --dns 2>/dev/null | awk '/nameserver\[/ {print $3}' | sort -u
 }
 
 # Проверяет, что DNS вернулся к исходному состоянию.
 #
-# Сравнение идёт по содержимому resolver-конфигурации: после аварии
-# помощника в системе не должно остаться ни серверов DNS туннеля, ни
-# служебных зон, которые он добавлял.
+# Сравниваются адреса DNS-серверов: после аварии помощника в системе не
+# должно остаться серверов DNS туннеля. Полное сравнение вывода scutil
+# не годится: на машине может работать сторонний клиент OpenVPN, и его
+# сторожевой механизм меняет состав резолверов в зависимости от сети.
 dns_restored() {
     local current
-    current="$(scutil --dns 2>/dev/null)"
+    current="$(dns_servers)"
     if [ -z "${DNS_SNAPSHOT}" ]; then
         return 1
     fi
     [ "${current}" = "${DNS_SNAPSHOT}" ]
+}
+
+# Проверяет, что адрес присутствует в системной конфигурации DNS.
+system_dns_contains() {
+    local address="$1"
+    [ -n "${address}" ] || return 1
+    scutil --dns 2>/dev/null | grep -qF "${address}"
+}
+
+# Печатает строки таблицы маршрутизации, относящиеся к интерфейсу.
+#
+# Имя интерфейса ищется во всех полях строки: в выводе netstat колонка
+# Netif — не всегда последняя (у части маршрутов есть колонка Expire).
+routes_for_iface() {
+    local iface="$1"
+    [ -n "${iface}" ] || return 0
+    netstat -rn -f inet 2>/dev/null | awk -v iface="${iface}" '
+        {
+            for (i = 1; i <= NF; i++) {
+                if ($i == iface) {
+                    print
+                    break
+                }
+            }
+        }'
+}
+
+# Печатает интерфейс, через который система пошлёт трафик к адресу.
+#
+# На macOS полный туннель реализуется не маршрутом default, а парой
+# 0.0.0.0/1 и 128.0.0.0/1, поэтому смотреть в таблицу маршрутизации
+# бесполезно: правильный ответ даёт только выбор маршрута ядром системы.
+route_iface_for() {
+    local address="$1"
+    route -n get "${address}" 2>/dev/null | awk '/^[[:space:]]*interface:/ {print $2; exit}'
 }
 
 require_root() {
@@ -191,6 +243,41 @@ for _ in $(seq 1 30); do
 done
 check "сессия перешла в состояние «подключено»" "${CONNECTED}"
 
+section "Сведения о туннеле"
+# Помощник сообщает, какой именно туннель он поднял: имя интерфейса,
+# адреса, маршруты, DNS. Проверки дальше опираются на эти сведения, а не на
+# «любой utun»: на машине могут работать другие клиенты OpenVPN.
+TUN_IFACE="$(ipc_field "${SESSION_ID}" tunnelInterface)"
+TUN_ADDRESSES="$(ipc_field "${SESSION_ID}" tunnelAddresses)"
+TUN_DNS_SERVERS="$(ipc_field "${SESSION_ID}" tunnelDnsServers)"
+TUN_DNS_STATE="$(ipc_field "${SESSION_ID}" tunnelDnsState)"
+TUN_MTU="$(ipc_field "${SESSION_ID}" tunnelMtu)"
+log "Интерфейс: ${TUN_IFACE:-<не сообщён>}"
+log "Адреса: ${TUN_ADDRESSES:-<не сообщены>}"
+log "DNS серверы туннеля: ${TUN_DNS_SERVERS:-<не присланы>}"
+log "Состояние системного DNS: ${TUN_DNS_STATE:-<не определено>}"
+log "MTU: ${TUN_MTU:-<не определён>}"
+
+if [ -n "${TUN_IFACE}" ]; then
+    check "помощник сообщил имя интерфейса туннеля" yes
+else
+    check "помощник сообщил имя интерфейса туннеля" no
+fi
+
+if [ -n "${TUN_ADDRESSES}" ]; then
+    check "помощник сообщил адреса туннеля" yes
+else
+    check "помощник сообщил адреса туннеля" no
+fi
+
+# Интерфейс должен существовать в системе именно под тем именем, которое
+# сообщил помощник.
+if [ -n "${TUN_IFACE}" ] && ifconfig "${TUN_IFACE}" >/dev/null 2>&1; then
+    check "интерфейс туннеля существует в системе" yes
+else
+    check "интерфейс туннеля существует в системе" no
+fi
+
 section "Трафик через туннель"
 # Профиль может быть как split-, так и full-tunnel. Проверять надо то,
 # что реально заявлено профилем: маршрут по умолчанию меняется только при
@@ -202,39 +289,78 @@ else
 fi
 log "Профиль: $([ "${FULL_TUNNEL}" = yes ] && echo full-tunnel || echo split-tunnel)"
 
-# Сеть туннеля: маршрут в неё ведёт через utun.
-TUNNEL_ROUTE="$(netstat -rn -f inet 2>/dev/null | grep -E 'utun' | head -1)"
-if [ -n "${TUNNEL_ROUTE}" ]; then
-    log "Маршрут туннеля: ${TUNNEL_ROUTE}"
-    check "маршрут в сеть туннеля ведёт через utun" yes
-else
-    check "маршрут в сеть туннеля ведёт через utun" no
+# Другие клиенты OpenVPN на этой машине: их туннели видны как прочие utun.
+# Они влияют на маршрутизацию и на слот системного DNS, поэтому о них надо
+# знать: часть проверок на фоне постороннего туннеля не может быть
+# выполнена в чистом виде.
+FOREIGN_UTUN="$(netstat -rn -f inet 2>/dev/null | awk '
+    {
+        for (i = 1; i <= NF; i++) {
+            if ($i ~ /^utun[0-9]+$/ && $i != iface) {
+                print $i
+                break
+            }
+        }
+    }' iface="${TUN_IFACE}" | sort -u)"
+if [ -n "${FOREIGN_UTUN}" ]; then
+    log "На машине работают другие клиенты OpenVPN (интерфейсы: $(echo "${FOREIGN_UTUN}" | tr '\n' ' '))"
+    log "Их туннели и настройки DNS ZAE не трогает: проверки идут по своему туннелю."
 fi
 
+# Маршруты именно своего туннеля: в таблице маршрутизации ищем строки,
+# в которых интерфейсом указан интерфейс ZAE.
+TUNNEL_ROUTES="$(routes_for_iface "${TUN_IFACE}")"
+if [ -n "${TUNNEL_ROUTES}" ]; then
+    log "Маршруты туннеля:"
+    printf '%s\n' "${TUNNEL_ROUTES}" | sed 's/^/    /'
+    check "в таблице маршрутов есть маршруты туннеля ZAE" yes
+else
+    check "в таблице маршрутов есть маршруты туннеля ZAE" no
+fi
+
+# Куда система направит трафик: в full-tunnel весь внешний трафик идёт
+# через интерфейс ZAE, в split-tunnel — только сеть туннеля.
 if [ "${FULL_TUNNEL}" = yes ]; then
-    if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
-        check "маршрут по умолчанию ведёт в туннель" yes
+    OUTGOING_IFACE="$(route_iface_for 8.8.8.8)"
+    if [ "${OUTGOING_IFACE}" = "${TUN_IFACE}" ]; then
+        check "весь внешний трафик идёт через туннель ZAE" yes
     else
-        check "маршрут по умолчанию ведёт в туннель" no
+        check "весь внешний трафик идёт через туннель ZAE" no
+        log "    трафик к 8.8.8.8 уйдёт через интерфейс: ${OUTGOING_IFACE:-<нет>}"
     fi
 else
-    # В split-tunnel маршрут по умолчанию остаётся прежним: туннель забирает
-    # только свою сеть.
-    if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
-        check "маршрут по умолчанию не тронут split-туннелем" no
+    # В split-tunnel внешний трафик остаётся в обычной сети: туннель
+    # забирает только свою сеть.
+    OUTGOING_IFACE="$(route_iface_for 8.8.8.8)"
+    if [ "${OUTGOING_IFACE}" != "${TUN_IFACE}" ]; then
+        check "split-туннель не забрал внешний трафик" yes
     else
-        check "маршрут по умолчанию не тронут split-туннелем" yes
+        check "split-туннель не забрал внешний трафик" no
     fi
 fi
 
-# Трафик: пакет в сеть туннеля уходит в туннель, и счётчик отправленных
-# байтов растёт. Ответа может не быть — важно, что пакет ушёл.
-GATEWAY="$(printf '%s' "${TUNNEL_ROUTE}" | awk '{print $2}')"
+# Трафик: пакет в сеть туннеля уходит в туннель, и счётчики сессии
+# растут. Ответа может не быть — важно, что пакет ушёл.
+#
+# Цель — адрес за пределами самого интерфейса, но внутри сети туннеля:
+# маршрут к нему ведёт через интерфейс ZAE, поэтому пакет уходит в туннель,
+# а не в обычную сеть. Это адрес сервера в сети туннеля (шлюз туннеля).
+TUNNEL_IP="$(printf '%s' "${TUN_ADDRESSES}" | cut -d, -f1 | cut -d/ -f1)"
+# Адрес сервера внутри сети туннеля: он объявлен сервером в push-опциях
+# (как DNS-резолвер туннеля) и доступен только через туннель.
+TUNNEL_PEER="$(printf '%s' "${TUN_DNS_SERVERS}" | cut -d, -f1)"
+if ! printf '%s' "${TUNNEL_PEER}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    # Адрес не объявлен: берём шлюз маршрута к адресу туннеля.
+    TUNNEL_PEER="$(route -n get "${TUNNEL_IP}" 2>/dev/null |
+        awk '/^[[:space:]]*gateway:/ {print $2; exit}')"
+fi
+log "Цель трафика через туннель: ${TUNNEL_PEER:-<не определена>}"
+
 BEFORE_OUT="$(ipc_field "${SESSION_ID}" bytesIn)"
 BEFORE_IN="$(ipc_field "${SESSION_ID}" bytesOut)"
 
-if printf '%s' "${GATEWAY}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
-    ping -c 3 -W 2000 "${GATEWAY}" >/dev/null 2>&1 || true
+if printf '%s' "${TUNNEL_PEER}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    ping -c 3 -W 2000 "${TUNNEL_PEER}" >/dev/null 2>&1 || true
 fi
 sleep 3
 
@@ -248,7 +374,7 @@ if { [ -n "${AFTER_OUT}" ] && [ "${AFTER_OUT}" -gt "${BEFORE_OUT:-0}" ]; } ||
     check "через туннель идёт трафик" yes
 else
     check "через туннель идёт трафик" no
-    log "    счётчики: ${BEFORE_OUT}/${BEFORE_IN} → ${AFTER_OUT}/${AFTER_IN}"
+    log "    счётчики: ${BEFORE_OUT:-?} / ${BEFORE_IN:-?} → ${AFTER_OUT:-?} / ${AFTER_IN:-?}"
 fi
 
 section "DNS во время туннеля"
@@ -259,16 +385,56 @@ else
     check "системный DNS работает во время туннеля" no
 fi
 
-# Резолвер туннеля должен быть в системной конфигурации: иначе имя
-# разрешается мимо туннеля.
-TUNNEL_DNS="$(scutil --dns 2>/dev/null | grep -oE '10\.8\.[0-9]+\.[0-9]+' | head -1)"
-if [ -n "${TUNNEL_DNS}" ]; then
-    check "системный DNS указывает на резолвер туннеля" yes
-else
-    check "системный DNS указывает на резолвер туннеля" no
-    log "    серверы DNS системы:"
-    scutil --dns 2>/dev/null | grep "nameserver" | head -5 | sed 's/^/    /'
-fi
+# Состояние системного DNS задаёт политику ZAE:
+#   applied — адреса DNS туннеля применены системно;
+#   conflict — слот DNS принадлежит другому клиенту OpenVPN, ZAE уступил
+#              его и системные настройки не менялись;
+#   split   — сервер ограничил DNS доменами, системные настройки не менялись;
+#   none    — сервер не прислал адреса DNS.
+case "${TUN_DNS_STATE}" in
+applied)
+    TUNNEL_DNS="$(printf '%s' "${TUN_DNS_SERVERS}" | cut -d, -f1)"
+    if [ -n "${TUNNEL_DNS}" ] &&
+       scutil --dns 2>/dev/null | grep -qF "${TUNNEL_DNS}"; then
+        check "системный DNS указывает на резолвер туннеля ZAE" yes
+    else
+        check "системный DNS указывает на резолвер туннеля ZAE" no
+        log "    ожидался резолвер: ${TUNNEL_DNS:-<нет>}"
+        scutil --dns 2>/dev/null | grep "nameserver" | head -5 | sed 's/^/    /'
+    fi
+    ;;
+conflict)
+    # Слот DNS занят посторонним клиентом OpenVPN. По политике ZAE не
+    # борется за слот: системные настройки DNS не меняются, запросы
+    # разрешает системный резолвер. Это ожидаемое поведение, а не сбой.
+    #
+    # Проверяем именно это: адрес DNS туннеля в системной конфигурации
+    # отсутствует — значит ZAE действительно не полез в чужой слот.
+    TUNNEL_DNS="$(printf '%s' "${TUN_DNS_SERVERS}" | cut -d, -f1)"
+    if [ -z "${TUNNEL_DNS}" ] || ! system_dns_contains "${TUNNEL_DNS}"; then
+        check "DNS слота у другого клиента OpenVPN: ZAE уступил и не ломал DNS" yes
+    else
+        check "DNS слота у другого клиента OpenVPN: ZAE уступил и не ломал DNS" no
+        log "    адрес DNS туннеля найден в системной конфигурации: ${TUNNEL_DNS}"
+    fi
+    log "    DNS системы остался прежним, имя разрешает системный резолвер"
+    ;;
+split|none)
+    # Системные настройки DNS меняться не должны: сервер либо ограничил
+    # DNS доменами, либо не прислал адресов вовсе.
+    TUNNEL_DNS="$(printf '%s' "${TUN_DNS_SERVERS}" | cut -d, -f1)"
+    if [ -z "${TUNNEL_DNS}" ] || ! system_dns_contains "${TUNNEL_DNS}"; then
+        check "системный DNS не изменён (split-DNS или без адресов)" yes
+    else
+        check "системный DNS не изменён (split-DNS или без адресов)" no
+        log "    адрес DNS туннеля найден в системной конфигурации: ${TUNNEL_DNS}"
+    fi
+    ;;
+*)
+    check "состояние системного DNS определено" no
+    log "    неизвестное состояние: ${TUN_DNS_STATE:-<пусто>}"
+    ;;
+esac
 
 section "Аварийное завершение помощника"
 HELPER_PID="$(pgrep -f "${INSTALLED_HELPER}" | head -1)"
@@ -299,12 +465,13 @@ else
     check "системный DNS вернулся к исходному состоянию" no
 fi
 
-# После аварии маршрута в сеть туннеля быть не должно: интерфейс умер
-# вместе с процессом.
-if netstat -rn -f inet 2>/dev/null | grep -q "utun"; then
-    check "маршрут в сеть туннеля снят" no
+# После аварии маршрутов туннеля ZAE быть не должно: интерфейс умер
+# вместе с процессом. Проверяются маршруты своего интерфейса, а не любые
+# utun: посторонние туннели на машине могут остаться.
+if [ -n "${TUN_IFACE}" ] && routes_for_iface "${TUN_IFACE}" | grep -q .; then
+    check "маршруты туннеля ZAE сняты" no
 else
-    check "маршрут в сеть туннеля снят" yes
+    check "маршруты туннеля ZAE сняты" yes
 fi
 
 section "Проверка доступа постороннего пользователя"

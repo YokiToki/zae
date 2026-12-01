@@ -477,6 +477,15 @@ void testClientSessions() {
     provider->sessions.push_back({"session-2", "home", zae::ipc::SessionStateKind::Connecting, 0,
                                    0});
 
+    // Сведения о туннеле: клиент должен получать их, чтобы отличать
+    // туннель ZAE от других туннелей на той же машине.
+    provider->sessions[0].tunnel.interfaceName = "utun4";
+    provider->sessions[0].tunnel.dnsState = "conflict";
+    provider->sessions[0].tunnel.dnsServers = {"10.8.0.1", "10.8.0.2"};
+    provider->sessions[0].tunnel.addresses = {"10.8.0.6/24"};
+    provider->sessions[0].tunnel.routes = {"10.8.0.0/24"};
+    provider->sessions[0].tunnel.mtu = 1500;
+
     zae::ipc::IpcServer server(testConfig(directory), provider);
 
     std::string error;
@@ -498,6 +507,18 @@ void testClientSessions() {
               "первая сессия описана верно");
         check(sessions[0].state == zae::ipc::SessionStateKind::Connected, "состояние сессии верно");
         check(sessions[0].bytesIn == 10 && sessions[0].bytesOut == 20, "счётчики сессии верны");
+        check(sessions[0].tunnel.interfaceName == "utun4", "имя интерфейса туннеля передано");
+        check(sessions[0].tunnel.dnsState == "conflict", "состояние системного DNS передано");
+        check(sessions[0].tunnel.dnsServers.size() == 2 &&
+                  sessions[0].tunnel.dnsServers[0] == "10.8.0.1",
+              "адреса DNS туннеля переданы");
+        check(sessions[0].tunnel.addresses.size() == 1 &&
+                  sessions[0].tunnel.addresses[0] == "10.8.0.6/24",
+              "адреса туннеля переданы");
+        check(sessions[0].tunnel.routes.size() == 1 &&
+                  sessions[0].tunnel.routes[0] == "10.8.0.0/24",
+              "маршруты туннеля переданы");
+        check(sessions[0].tunnel.mtu == 1500, "MTU туннеля передан");
     }
 
     zae::ipc::SessionInfo state;
