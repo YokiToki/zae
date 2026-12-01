@@ -1102,42 +1102,60 @@ bool writeServersLocked(const std::string &serviceId,
     std::string writeError;
     bool ok = false;
 
-    if (writeServers(serviceId, servers, &writeError)
-        && sameServers(readService(serviceId).servers, servers))
+    // Пути пробуются по порядку. Причина неудачи каждого пути сохраняется:
+    // конкретное сообщение («нет прав», «настройки заняты») полезнее
+    // общего «система не приняла адреса».
+    if (writeServers(serviceId, servers, &writeError))
     {
-        ok = true;
-    }
-    else
-    {
-        writeError = "система не приняла записанные адреса DNS";
-
-        if (writeServersViaStore(serviceId, servers, &writeError)
-            && sameServers(readService(serviceId).servers, servers))
-        {
+        if (sameServers(readService(serviceId).servers, servers))
             ok = true;
-        }
         else
-        {
             writeError = "система не приняла записанные адреса DNS";
+    }
 
-            if (!hasUpstreamArtifacts())
+    if (!ok)
+    {
+        std::string storeError;
+        if (writeServersViaStore(serviceId, servers, &storeError))
+        {
+            if (sameServers(readService(serviceId).servers, servers))
             {
-                if (writeServersViaNetworksetup(serviceName, servers, &writeError)
-                    && sameServers(readService(serviceId).servers, servers))
-                {
-                    ok = true;
-                }
-                else
-                {
-                    writeError = "система не приняла записанные адреса DNS";
-                }
+                ok = true;
             }
             else
             {
-                writeError += " (способ networksetup пропущен: он удалил бы служебные "
-                              "ключи другого клиента OpenVPN)";
+                writeError = "система не приняла записанные адреса DNS";
             }
         }
+        else
+        {
+            writeError += "; динамическое хранилище: " + storeError;
+        }
+    }
+
+    if (!ok && !hasUpstreamArtifacts())
+    {
+        std::string networksetupError;
+        if (writeServersViaNetworksetup(serviceName, servers, &networksetupError))
+        {
+            if (sameServers(readService(serviceId).servers, servers))
+            {
+                ok = true;
+            }
+            else
+            {
+                writeError = "система не приняла записанные адреса DNS";
+            }
+        }
+        else
+        {
+            writeError += "; networksetup: " + networksetupError;
+        }
+    }
+    else if (!ok)
+    {
+        writeError += " (способ networksetup пропущен: он удалил бы служебные "
+                      "ключи другого клиента OpenVPN)";
     }
 
     if (snapshot)
