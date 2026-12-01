@@ -151,60 +151,84 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
         return -1;
     }
 
-    impl_->ifaceName = config.iface_name;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->ifaceName = config.iface_name;
+    }
 
-    if (hasDns && dnsSettings.redirectAll) {
-        std::string dnsError;
-        if (!macdns::apply(dnsSettings, &dnsError)) {
-            // Критичная настройка не применена: соединение не должно
-            // выглядеть успешным. Маршруты и адреса убираем, DNS не трогаем.
-            std::ostringstream cleanup;
+    try {
+        if (hasDns && dnsSettings.redirectAll) {
+            std::string dnsError;
+            if (!macdns::apply(dnsSettings, &dnsError)) {
+                // Критичная настройка не применена: соединение не должно
+                // выглядеть успешным. Маршруты и адреса убираем, DNS не трогаем.
+                std::ostringstream cleanup;
+                impl_->setup->destroy(cleanup);
+                impl_->setup.reset();
+                ::close(fd);
+                if (error) {
+                    *error = "не удалось применить DNS туннеля: " + dnsError;
+                }
+                return -1;
+            }
+
+            // Проверка: адреса должны действительно применяться системой.
+            //
+            // Если слот DNS забрал другой клиент OpenVPN, ZAE не борется за
+            // него: адреса DNS туннеля системно не применяются, запросы
+            // разрешает системный резолвер. Это не поломка подключения,
+            // поэтому соединение остаётся рабочим.
+            const std::vector<std::string> effective = macdns::effectiveServers();
+            if (macdns::conflictDetected()) {
+                // Конфликт зафиксирован модулем DNS: он уже сообщил о нём в
+                // журнал и в диагностику.
+            } else if (effective.empty() || effective.front() != dnsSettings.servers.front()) {
+                std::string restoreError;
+                macdns::restore(&restoreError);
+                std::ostringstream cleanup;
+                impl_->setup->destroy(cleanup);
+                impl_->setup.reset();
+                ::close(fd);
+                if (error) {
+                    *error = "система не приняла адреса DNS туннеля";
+                }
+                return -1;
+            }
+
+            // Слот DNS может принадлежать постороннему клиенту OpenVPN: в этом
+            // случае ZAE уступил слот и системные настройки не менялись. Это
+            // различие важно для диагностики: туннель работает, но имена
+            // разрешает системный резолвер.
+            const bool conflict = macdns::conflictDetected();
+            {
+                std::lock_guard<std::mutex> lock(impl_->mutex);
+                impl_->dnsApplied = !conflict;
+                impl_->dnsDescription = macdns::describe();
+                impl_->dnsState = conflict ? "conflict" : "applied";
+            }
+        } else if (hasDns) {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            impl_->dnsDescription = "split-DNS: системные настройки не изменялись";
+            impl_->dnsState = "split";
+        } else {
+            std::lock_guard<std::mutex> lock(impl_->mutex);
+            impl_->dnsDescription = "сервер не прислал адреса DNS";
+            impl_->dnsState = "none";
+        }
+    } catch (const std::exception& e) {
+        // Ошибка при применении DNS не должна выходить в ядро: ядро
+        // воспринимает исключение как аварийное завершение процесса.
+        // Туннель снимается, соединение отклоняется с понятной причиной.
+        std::ostringstream cleanup;
+        if (impl_->setup) {
             impl_->setup->destroy(cleanup);
             impl_->setup.reset();
-            ::close(fd);
-            if (error) {
-                *error = "не удалось применить DNS туннеля: " + dnsError;
-            }
-            return -1;
         }
-
-        // Проверка: адреса должны действительно применяться системой.
-        //
-        // Если слот DNS забрал другой клиент OpenVPN, ZAE не борется за
-        // него: адреса DNS туннеля системно не применяются, запросы
-        // разрешает системный резолвер. Это не поломка подключения, поэтому
-        // соединение остаётся рабочим.
-        const std::vector<std::string> effective = macdns::effectiveServers();
-        if (macdns::conflictDetected()) {
-            // Конфликт зафиксирован модулем DNS: он уже сообщил о нём в
-            // журнал и в диагностику.
-        } else if (effective.empty() || effective.front() != dnsSettings.servers.front()) {
-            std::string restoreError;
-            macdns::restore(&restoreError);
-            std::ostringstream cleanup;
-            impl_->setup->destroy(cleanup);
-            impl_->setup.reset();
-            ::close(fd);
-            if (error) {
-                *error = "система не приняла адреса DNS туннеля";
-            }
-            return -1;
+        ::close(fd);
+        if (error) {
+            *error = std::string("не удалось применить DNS туннеля: ") + e.what();
         }
-
-        // Слот DNS может принадлежать постороннему клиенту OpenVPN: в этом
-        // случае ZAE уступил слот и системные настройки не менялись. Это
-        // различие важно для диагностики: туннель работает, но имена
-        // разрешает системный резолвер.
-        const bool conflict = macdns::conflictDetected();
-        impl_->dnsApplied = !conflict;
-        impl_->dnsDescription = macdns::describe();
-        impl_->dnsState = conflict ? "conflict" : "applied";
-    } else if (hasDns) {
-        impl_->dnsDescription = "split-DNS: системные настройки не изменялись";
-        impl_->dnsState = "split";
-    } else {
-        impl_->dnsDescription = "сервер не прислал адреса DNS";
-        impl_->dnsState = "none";
+        return -1;
     }
 
     {
@@ -230,12 +254,17 @@ void MacTunAdapter::teardown() noexcept {
         impl_->setup.reset();
     }
 
-    if (impl_->dnsApplied) {
+    bool dnsApplied = false;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        dnsApplied = impl_->dnsApplied;
+        impl_->dnsApplied = false;
+    }
+    if (dnsApplied) {
         std::string restoreError;
         if (!macdns::restore(&restoreError)) {
             std::cerr << "ZaeMacDNS: не удалось восстановить DNS: " << restoreError << '\n';
         }
-        impl_->dnsApplied = false;
     }
 
     // Последняя страховка: если система всё же осталась без рабочего
@@ -252,8 +281,12 @@ std::string MacTunAdapter::describe() const {
     if (!impl_) {
         return std::string();
     }
-    std::string result = impl_->ifaceName.empty() ? std::string("utun") : impl_->ifaceName;
-    result += ", DNS: " + impl_->dnsDescription;
+    std::string result;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        result = impl_->ifaceName.empty() ? std::string("utun") : impl_->ifaceName;
+        result += ", DNS: " + impl_->dnsDescription;
+    }
     return result;
 }
 

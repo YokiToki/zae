@@ -586,62 +586,73 @@ void startWatchdog()
             if (g_watchdogStop.load())
                 break;
 
-            std::vector<std::string> desired;
-            std::string serviceId;
-            std::string serviceName;
-            {
-                std::lock_guard<std::mutex> lock(g_mutex);
-                if (!g_saved.valid)
-                    break;
-                desired = g_saved.appliedServers;
-                serviceId = g_saved.current.id;
-                serviceName = g_saved.current.name;
-            }
-            if (desired.empty())
-                continue;
-
-            // Сеть могла переключиться (Wi-Fi → Ethernet): тогда адреса
-            // туннеля нужно перенести на новый primary-сервис, иначе DNS
-            // останется на отключённом интерфейсе.
-            const std::string primary = primaryServiceId();
-            if (!primary.empty() && primary != serviceId)
-            {
-                const ServiceInfo info = readService(primary);
-                if (info.valid)
+            try {
+                std::vector<std::string> desired;
+                std::string serviceId;
+                std::string serviceName;
                 {
                     std::lock_guard<std::mutex> lock(g_mutex);
-                    // Прежний сервис тоже был изменён — его настройки нужно
-                    // вернуть при разрыве.
-                    g_saved.previous.push_back(g_saved.current);
-                    g_saved.current = SavedService{primary, info.name, info.servers};
-                    serviceId = primary;
-                    serviceName = info.name;
+                    if (!g_saved.valid)
+                        break;
+                    desired = g_saved.appliedServers;
+                    serviceId = g_saved.current.id;
+                    serviceName = g_saved.current.name;
                 }
-            }
+                if (desired.empty())
+                    continue;
 
-            const Ownership ownership = ownershipOf(serviceId, desired);
-            if (ownership == Ownership::Foreign)
-            {
-                // Конфигурацию забрал другой клиент: бороться за неё нельзя.
-                g_conflict = true;
-                logInfo("настройки DNS изменены другим клиентом — сторожевой поток остановлен");
+                // Сеть могла переключиться (Wi-Fi → Ethernet): тогда адреса
+                // туннеля нужно перенести на новый primary-сервис, иначе DNS
+                // останется на отключённом интерфейсе.
+                const std::string primary = primaryServiceId();
+                if (!primary.empty() && primary != serviceId)
+                {
+                    const ServiceInfo info = readService(primary);
+                    if (info.valid)
+                    {
+                        std::lock_guard<std::mutex> lock(g_mutex);
+                        // Прежний сервис тоже был изменён — его настройки нужно
+                        // вернуть при разрыве.
+                        g_saved.previous.push_back(g_saved.current);
+                        g_saved.current = SavedService{primary, info.name, info.servers};
+                        serviceId = primary;
+                        serviceName = info.name;
+                    }
+                }
+
+                const Ownership ownership = ownershipOf(serviceId, desired);
+                if (ownership == Ownership::Foreign)
+                {
+                    // Конфигурацию забрал другой клиент: бороться за неё нельзя.
+                    g_conflict = true;
+                    logInfo("настройки DNS изменены другим клиентом — сторожевой поток остановлен");
+                    break;
+                }
+                if (ownership == Ownership::Ours)
+                    continue;
+
+                // Система сбросила конфигурацию сервиса: возвращаем адреса.
+                logWarning("настройки DNS были сброшены системой, восстанавливаю");
+                std::string error;
+                const bool ok = writeServersLocked(serviceId, serviceName, desired, &error);
+                if (ok)
+                {
+                    flushDnsCache();
+                    logInfo("настройки DNS восстановлены сторожевым потоком");
+                }
+                else
+                {
+                    logWarning("не удалось восстановить настройки DNS: " + error);
+                }
+            } catch (const std::exception& e) {
+                // Сторожевой поток не имеет права уносить процесс: иначе
+                // ошибка в одном цикле проверки погасила бы помощник вместе
+                // со сторожевым механизмом DNS.
+                logWarning("сторожевой поток прерван ошибкой: " + std::string(e.what()));
                 break;
-            }
-            if (ownership == Ownership::Ours)
-                continue;
-
-            // Система сбросила конфигурацию сервиса: возвращаем адреса.
-            logWarning("настройки DNS были сброшены системой, восстанавливаю");
-            std::string error;
-            const bool ok = writeServersLocked(serviceId, serviceName, desired, &error);
-            if (ok)
-            {
-                flushDnsCache();
-                logInfo("настройки DNS восстановлены сторожевым потоком");
-            }
-            else
-            {
-                logWarning("не удалось восстановить настройки DNS: " + error);
+            } catch (...) {
+                logWarning("сторожевой поток прерван неизвестной ошибкой");
+                break;
             }
         }
     });

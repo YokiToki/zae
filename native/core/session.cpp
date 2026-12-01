@@ -814,6 +814,30 @@ struct Session::Impl : public std::enable_shared_from_this<Session::Impl> {
     /// На каждую попытку подключения создаётся новый экземпляр ядра: ядро
     /// допускает только один `connect()` на экземпляр клиента.
     void run(bool autologin, std::string staticChallenge) {
+        try {
+            runLoop(autologin, staticChallenge);
+        } catch (const std::exception& e) {
+            // Исключение из ядра или из платформенного адаптера не должно
+            // уносить процесс: иначе одна неудачная сессия погасила бы
+            // помощник вместе со сторожевым механизмом DNS.
+            SessionEvent event;
+            event.kind = SessionEvent::Kind::Error;
+            event.message = std::string("необработанная ошибка сессии: ") + e.what();
+            emit(event);
+            setState(SessionState::Error);
+            markFinished();
+        } catch (...) {
+            SessionEvent event;
+            event.kind = SessionEvent::Kind::Error;
+            event.message = "необработанная ошибка сессии";
+            emit(event);
+            setState(SessionState::Error);
+            markFinished();
+        }
+    }
+
+    /// Тело основного цикла сессии.
+    void runLoop(bool autologin, std::string staticChallenge) {
         bool haveCreds = autologin;
         // Текст и cookie challenge, запрошенные сервером на прошлой попытке.
         std::string challengeText;
