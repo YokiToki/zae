@@ -80,7 +80,9 @@ echo "Проверка сокета"
 if [ -S "${SOCKET_PATH}" ]; then
     check "сокет существует" yes
     SOCKET_OWNER="$(stat -f '%Su' "${SOCKET_PATH}")"
-    SOCKET_MODE="$(stat -f '%Sp' "${SOCKET_PATH}")"
+    # %Lp даёт права числом без типа файла: %Sp добавляет префикс типа,
+    # и сравнение со строкой "600" не сходилось бы.
+    SOCKET_MODE="$(stat -f '%Lp' "${SOCKET_PATH}")"
     echo "    владелец: ${SOCKET_OWNER}, права: ${SOCKET_MODE}"
     if [ -n "${ALLOWED_UID}" ]; then
         EXPECTED_OWNER="$(id -un "${ALLOWED_UID}" 2>/dev/null || echo неизвестен)"

@@ -287,8 +287,10 @@ verify_installation() {
         die "Сокет принадлежит ${owner}, а не ${target_user}"
     fi
 
+    # Права берутся числом (%Lp): %Sp добавляет тип файла, и сравнение
+    # со строкой "600" никогда не сходилось бы.
     local socket_permissions
-    socket_permissions="$(stat -f '%Sp' "${SOCKET_PATH}")"
+    socket_permissions="$(stat -f '%Lp' "${SOCKET_PATH}")"
     printf '[zae]   права сокета: %s\n' "${socket_permissions}"
     if [[ "${socket_permissions}" != "600" ]]; then
         die "Неверные права на сокет: ${socket_permissions} (ожидалось 600)"
