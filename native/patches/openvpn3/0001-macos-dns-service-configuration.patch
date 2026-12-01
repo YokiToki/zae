@@ -1,0 +1,47 @@
+diff --git a/openvpn/tun/mac/client/tunsetup.hpp b/openvpn/tun/mac/client/tunsetup.hpp
+index fcb76326..8c91e5eb 100644
+--- a/openvpn/tun/mac/client/tunsetup.hpp
++++ b/openvpn/tun/mac/client/tunsetup.hpp
+@@ -31,6 +31,9 @@
+ #include <openvpn/tun/mac/utun.hpp>
+ #include <openvpn/tun/mac/gw.hpp>
+ #include <openvpn/tun/mac/macdns_watchdog.hpp>
++
++// ZAE: применение DNS через конфигурацию сетевого сервиса macOS.
++#include "zae/core/mac_dns_actions.hpp"
+ #include <openvpn/tun/proxy.hpp>
+ #include <openvpn/tun/mac/macproxy.hpp>
+ #include <openvpn/tun/builder/rgwflags.hpp>
+@@ -482,17 +485,22 @@ class Setup : public TunBuilderSetup::Base
+         destroy.add(iface_down);
+ 
+         // configure DNS
++        //
++        // ZAE: DNS is applied through the macOS network service configuration
++        // instead of the core MacDNS helper. The helper writes the addresses
++        // into the dynamic store (Setup:/Network/Service/<uuid>/DNS), and
++        // macOS 27 silently reverts such a write, leaving the system DNS
++        // unchanged. ZAE changes the configuration of the primary network
++        // service, which the system applies immediately, and restores the
++        // previous settings when the session is torn down.
++        //
++        // DNS is configured only when the server pushed DNS servers.
++        // Otherwise the session would still register DNS actions, and its
++        // teardown would reset the system DNS of the primary network service:
++        // that slot is global and shared by all sessions of the process.
++        if (!pull.dns_options.servers.empty())
+         {
+-            MacDNS::Config::Ptr dns(new MacDNS::Config(pull));
+-            MacDNSWatchdog::add_actions(dns,
+-                                        MacDNSWatchdog::FLUSH_RECONFIG
+-#ifdef ENABLE_DNS_WATCHDOG
+-                                            | MacDNSWatchdog::SYNCHRONOUS
+-                                            | MacDNSWatchdog::ENABLE_WATCHDOG
+-#endif
+-                                        ,
+-                                        create,
+-                                        destroy);
++            zae::core::macdns::addActions(pull, create, destroy);
+         }
+ 
+         if (pull.proxy_auto_config_url.defined())

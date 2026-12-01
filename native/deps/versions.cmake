@@ -14,9 +14,28 @@ set(LZ4_VERSION "1.8.3")
 set(LZ4_URL "https://github.com/lz4/lz4/archive/v${LZ4_VERSION}.tar.gz")
 set(LZ4_SHA256 "33af5936ac06536805f9745e0b6d61da606a1f8b4cc5c04dd3cbaca3b9b4fc43")
 
-set(MBEDTLS_VERSION "2.28.4")
-set(MBEDTLS_URL "https://github.com/ARMmbed/mbedtls/archive/refs/tags/v${MBEDTLS_VERSION}.tar.gz")
-set(MBEDTLS_SHA256 "578c4dcd15bbff3f5cd56aa07cd4f850fc733634e3d5947be4f7157d5bfd81ac")
+# mbedTLS — крипто-бэкенд по умолчанию.
+#
+# Версия 3.6.4 выбрана по результатам замера (native/bench/crypto_bench.cpp,
+# macOS arm64, пакет 1500 байт): на Apple Silicon AES-GCM выдаёт ~18.6 Гбит/с
+# против ~1.8 Гбит/с у 2.28.4, потому что 3.x задействует крипто-расширения
+# ARMv8 (AESCE). Разница в 10 раз критична для Android TV, где процессор
+# слабее.
+#
+# upstream OpenVPN 3 Core (release/3.11.8) собирается с 2.28.4, но также
+# поддерживает 3.x: коммит ee481a02 («mbedTLS: Always call
+# mbedtls_ssl_set_hostname») устраняет несовместимость с новыми версиями
+# mbedTLS. Этот же эффект достигается в zae без правки подмодуля — через
+# опцию MBEDTLS_SSL_CLI_ALLOW_WEAK_CERTIFICATE_VERIFICATION_WITHOUT_HOSTNAME
+# (native/cmake/mbedtls_user_config.h).
+#
+# Используется релизный архив с сайта mbedTLS: в него включён подмодуль
+# framework, без которого сборка невозможна.
+set(MBEDTLS_VERSION "3.6.4" CACHE STRING "Версия mbedTLS")
+set(MBEDTLS_URL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${MBEDTLS_VERSION}/mbedtls-${MBEDTLS_VERSION}.tar.bz2"
+    CACHE STRING "URL архива mbedTLS")
+set(MBEDTLS_SHA256 "ec35b18a6c593cf98c3e30db8b98ff93e8940a8c4e690e66b41dfc011d678110"
+    CACHE STRING "SHA256 архива mbedTLS")
 
 # jsoncpp: upstream закрепляет 1.8.4, но эта версия жёстко включает
 # -Werror=conversion для Clang и не собирается современными компиляторами

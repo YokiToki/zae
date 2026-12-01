@@ -37,3 +37,9 @@ set(ANDROID_ARM_NEON TRUE CACHE BOOL "Включить NEON")
 
 # 16 КБ страница памяти: выравнивание секций.
 set(CMAKE_ANDROID_SUPPORT_ALIGNED_16KB_PAGES TRUE CACHE BOOL "Выравнивание под 16 КБ страницу памяти")
+
+# Тип сборки по умолчанию — Release. Без него в libzae.so попадает
+# отладочная информация (~17 МБ из 21 МБ).
+if(NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Тип сборки" FORCE)
+endif()

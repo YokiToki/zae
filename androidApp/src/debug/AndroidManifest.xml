@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Манифест debug-варианта.
+
+    Добавляет получателя широковещательных сообщений, которым управляют
+    E2E-проверки через adb (см. docs/testing.md). В релизной сборке этот
+    получатель отсутствует.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name=".debug.ZaeDebugReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="io.github.yokitoki.zae.tv.CONNECT" />
+                <action android:name="io.github.yokitoki.zae.tv.DISCONNECT" />
+                <action android:name="io.github.yokitoki.zae.tv.REVOKE" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

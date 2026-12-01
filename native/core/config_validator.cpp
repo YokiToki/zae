@@ -1,6 +1,7 @@
 #include "zae/core/config_validator.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <sstream>
 
 namespace zae::core {
@@ -13,6 +14,97 @@ std::string trim(const std::string& value) {
     }
     const auto end = value.find_last_not_of(" \t\r\n");
     return value.substr(begin, end - begin + 1);
+}
+
+/// Разбирает адрес IPv4 в сетевом порядке.
+///
+/// Возвращает false, если адрес не является корректным IPv4-адресом.
+bool parseIpv4(const std::string& text, std::uint32_t& result) {
+    std::uint32_t value = 0;
+    int octet = 0;
+    std::size_t digits = 0;
+
+    for (const char c : text) {
+        if (c == '.') {
+            if (digits == 0 || octet > 255) {
+                return false;
+            }
+            value = (value << 8) | static_cast<std::uint32_t>(octet);
+            octet = 0;
+            digits = 0;
+            continue;
+        }
+        if (c < '0' || c > '9') {
+            return false;
+        }
+        if (++digits > 3) {
+            return false;
+        }
+        octet = octet * 10 + (c - '0');
+    }
+
+    if (digits == 0 || octet > 255) {
+        return false;
+    }
+    value = (value << 8) | static_cast<std::uint32_t>(octet);
+    result = value;
+    return true;
+}
+
+/// Разбирает маску подсети в длину префикса.
+///
+/// Принимает как точечную маску (`255.255.255.0`), так и длину префикса
+/// (`24`).
+bool parsePrefixLength(const std::string& text, int& prefixLength) {
+    if (text.empty()) {
+        return false;
+    }
+
+    if (text.find('.') != std::string::npos) {
+        std::uint32_t mask = 0;
+        if (!parseIpv4(text, mask)) {
+            return false;
+        }
+
+        // Маска должна состоять из единиц, за которыми идут нули.
+        int length = 0;
+        bool sawZero = false;
+        for (int bit = 31; bit >= 0; --bit) {
+            if ((mask >> bit) & 1U) {
+                if (sawZero) {
+                    return false;
+                }
+                ++length;
+            } else {
+                sawZero = true;
+            }
+        }
+        prefixLength = length;
+        return true;
+    }
+
+    try {
+        const int value = std::stoi(text);
+        if (value < 0 || value > 32) {
+            return false;
+        }
+        prefixLength = value;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+/// Обнуляет host-часть адреса по длине префикса.
+std::uint32_t applyMask(std::uint32_t address, int prefixLength) {
+    if (prefixLength == 0) {
+        return 0;
+    }
+    if (prefixLength >= 32) {
+        return address;
+    }
+    const std::uint32_t mask = 0xFFFFFFFFU << (32 - prefixLength);
+    return address & mask;
 }
 
 /// Директивы, допускаемые в конфигурации .ovpn.
@@ -53,6 +145,7 @@ const std::vector<std::string>& allowlist() {
 
         // TLS и криптография.
         "remote-cert-tls",
+        "ns-cert-type",
         "remote-cert-ku",
         "verify-x509-name",
         "verify-hash",
@@ -123,8 +216,143 @@ const std::vector<std::string>& allowlist() {
 
 } // namespace
 
+bool Subnet::overlaps(const Subnet& other) const {
+    const int length = std::min(prefixLength, other.prefixLength);
+    const std::uint32_t mask = length == 0 ? 0U : (0xFFFFFFFFU << (32 - length));
+    return (applyMask(address, length) & mask) == (applyMask(other.address, length) & mask);
+}
+
+std::string Subnet::toString() const {
+    const std::uint32_t value = applyMask(address, prefixLength);
+    return std::to_string((value >> 24) & 0xFF) + "." +
+           std::to_string((value >> 16) & 0xFF) + "." +
+           std::to_string((value >> 8) & 0xFF) + "." +
+           std::to_string(value & 0xFF) + "/" + std::to_string(prefixLength);
+}
+
+RoutePlan analyzeRoutes(const std::string& config) {
+    RoutePlan plan;
+
+    std::istringstream stream(config);
+    std::string line;
+
+    bool insideInlineBlock = false;
+
+    while (std::getline(stream, line)) {
+        const auto trimmed = trim(line);
+
+        if (insideInlineBlock) {
+            if (trimmed.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            continue;
+        }
+
+        if (!trimmed.empty() && trimmed.front() == '<') {
+            if (trimmed.find("</") == std::string::npos) {
+                insideInlineBlock = true;
+            }
+            continue;
+        }
+
+        const auto comment = line.find_first_of("#;");
+        if (comment != std::string::npos) {
+            line = line.substr(0, comment);
+        }
+        line = trim(line);
+        if (line.empty()) {
+            continue;
+        }
+
+        std::istringstream directiveStream(line);
+        std::string directive;
+        directiveStream >> directive;
+
+        if (directive == "redirect-gateway") {
+            // Любая форма redirect-gateway забирает трафик по умолчанию.
+            plan.fullTunnel = true;
+            continue;
+        }
+
+        if (directive == "route") {
+            std::string addressText;
+            std::string maskText;
+            directiveStream >> addressText >> maskText;
+
+            std::uint32_t address = 0;
+            int prefixLength = 0;
+            if (!parseIpv4(addressText, address) || !parsePrefixLength(maskText, prefixLength)) {
+                continue;
+            }
+
+            plan.subnets.push_back({applyMask(address, prefixLength), prefixLength});
+            continue;
+        }
+    }
+
+    return plan;
+}
+
 std::vector<std::string> allowedDirectives() {
     return allowlist();
+}
+
+std::string normalizeConfig(const std::string& config) {
+    std::istringstream stream(config);
+    std::string line;
+    std::string result;
+
+    bool insideInlineBlock = false;
+
+    while (std::getline(stream, line)) {
+        const auto trimmed = trim(line);
+
+        if (insideInlineBlock) {
+            if (trimmed.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            result += line;
+            result += '\n';
+            continue;
+        }
+
+        if (!trimmed.empty() && trimmed.front() == '<') {
+            if (trimmed.find("</") == std::string::npos) {
+                insideInlineBlock = true;
+            }
+            result += line;
+            result += '\n';
+            continue;
+        }
+
+        // Разбираем директиву, сохраняя её исходное написание.
+        std::istringstream directiveStream(trimmed);
+        std::string directive;
+        directiveStream >> directive;
+
+        if (directive == "ns-cert-type") {
+            std::string argument;
+            directiveStream >> argument;
+
+            if (argument == "server") {
+                // Эквивалентная замена: проверка сертификата сервера
+                // на соответствие роли TLS-сервера.
+                result += "remote-cert-tls server\n";
+                continue;
+            }
+            if (argument == "client") {
+                // Для клиента директива не проверяет ничего: она означала
+                // «мой сертификат выдан с ролью клиента», что в нашем
+                // сценарии не проверяется.
+                continue;
+            }
+        }
+
+        result += line;
+        result += '\n';
+    }
+
+    return result;
 }
 
 ConfigValidationResult validateConfig(const std::string& config) {
@@ -133,15 +361,36 @@ ConfigValidationResult validateConfig(const std::string& config) {
     std::istringstream stream(config);
     std::string line;
 
+    // Встроенные блоки (<ca>, <cert>, <key>, …) пропускаются целиком:
+    // их содержимое — данные, а не директивы.
+    bool insideInlineBlock = false;
+
     while (std::getline(stream, line)) {
+        const auto trimmed = trim(line);
+
+        if (insideInlineBlock) {
+            if (trimmed.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            continue;
+        }
+
+        if (!trimmed.empty() && trimmed.front() == '<') {
+            if (trimmed.find("</") == std::string::npos) {
+                // Открывающий тег встроенного блока: пропускаем содержимое
+                // до закрывающего тега.
+                insideInlineBlock = true;
+            }
+            continue;
+        }
+
         const auto comment = line.find_first_of("#;");
         if (comment != std::string::npos) {
             line = line.substr(0, comment);
         }
 
         line = trim(line);
-        if (line.empty() || line.front() == '<') {
-            // Встроенный блок (сертификаты, ключи) пропускаем.
+        if (line.empty()) {
             continue;
         }
 

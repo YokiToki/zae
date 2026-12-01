@@ -1,0 +1,39 @@
+# Тестовый профиль ZAE — вариант со static challenge.
+# Подключение: openvpn --config client-static-challenge.ovpn
+#
+# Порядок аутентификации:
+#   1. клиент отправляет username/password (zae / zae-test);
+#   2. сервер отправляет текстовый challenge (crtext);
+#   3. клиент отвечает фиксированной строкой: @STATIC_RESPONSE@
+#
+# Клиент должен поддерживать ответ на текстовый challenge (crtext) —
+# это объявляется директивой setenv IV_SSO crtext ниже.
+client
+dev tun
+proto udp
+remote @REMOTE@ @PORT@
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+cipher AES-256-GCM
+auth-user-pass
+setenv IV_SSO crtext
+verb 3
+
+<ca>
+@CA@
+</ca>
+
+<cert>
+@CLIENT_CRT@
+</cert>
+
+<key>
+@CLIENT_KEY@
+</key>
+
+<tls-crypt>
+@TLS_CRYPT@
+</tls-crypt>

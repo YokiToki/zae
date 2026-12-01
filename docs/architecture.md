@@ -89,12 +89,19 @@ menu bar, компактная плотность, несколько тунне
 
 ### 2.3. `native/jni` — обвязка Android
 
-Собирается в `libzae.so`. Механизм тун-интерфейса: ядро запрашивает
-спецификацию tun-устройства через callback → Android-код создаёт интерфейс
-через `VpnService.Builder` и передаёт `ParcelFileDescriptor.detachFd()` в
-нативный слой (дескриптор принадлежит нативному коду, двойное закрытие
-исключено) → транспортные сокеты защищаются `vpnService.protect(fd)` из
-JNI-callback'а, который ядро предоставляет через `socket_protect`.
+Собирается в `libzae.so`. Механизм тун-интерфейса: Android создаёт интерфейс
+через `VpnService.Builder`, забирает дескриптор через
+`ParcelFileDescriptor.detachFd()` и передаёт его в нативный слой
+(дескриптор принадлежит нативному коду — `ParcelFileDescriptor` закрывается
+без повторного закрытия того же дескриптора) → ядро запрашивает тун через
+`TunBuilderBase::tun_builder_establish()` и получает уже готовый дескриптор →
+транспортные сокеты защищаются `vpnService.protect(fd)` из JNI-callback'а,
+который ядро предоставляет через `socket_protect` (поток ядра присоединяется к
+JVM через `AttachCurrentThread`).
+
+События ядра (`CONNECTED`, `DISCONNECTED`, `DYNAMIC_CHALLENGE`, `AUTH_FAILED`,
+журнал и статистика по `clock_tick`) нативный слой кодирует в очередь, которую
+Kotlin опрашивает фоновой корутиной.
 
 На M2 дополнительно: поток на сессию, безопасная остановка, корректное
 владение глобальными ссылками JVM, generation-токен против вызовов callback'а
@@ -175,9 +182,10 @@ expect fun createEngine(ctx: EngineContext): VpnEngine
 
 Модель ниже — проектное решение, зафиксированное в
 `openspec/changes/m2-native-platform-integration/design.md`; реализация
-LaunchDaemon и IPC-сервера относится к этапу M2. На текущем этапе (M0)
-`zae-helper` — заготовка с разбором аргументов (`--daemon`, `--check-config`,
-`--allowed-directives`), а проверка конфигураций уже работает через
+LaunchDaemon и IPC-сервера относится к этапу M2. На этапе M1 `zae-helper`
+уже умеет поднимать сессии ядра (`--connect`), снимать маршруты и DNS при
+отключении, отклонять конфликтующий второй full-tunnel и печатать состояние
+сети (`--network-state`); проверка конфигураций работает через
 `ConfigValidator`.
 
 ```
@@ -258,6 +266,25 @@ LaunchDaemon и IPC-сервера относится к этапу M2. На т�
 
 Ограничение «один full-tunnel» — осознанный минимум: полноценное разрешение
 конфликтов (приоритеты, per-route выбор туннеля) выходит за рамки v1.
+
+### 6.1. Применение DNS на macOS
+
+Штатный механизм ядра (`MacDNS`) на macOS 27 не работает: он пишет адреса в
+динамическое хранилище (`Setup:/Network/Service/<uuid>/DNS`), и система такую
+запись откатывает — эффективный DNS не меняется.
+
+Поэтому ZAE применяет DNS через конфигурацию primary-сетевого сервиса
+(SystemConfiguration): адреса кладутся в протокол
+`kSCNetworkProtocolTypeDNS` сервиса, и система применяет их сразу — так же,
+как это делает `networksetup -setdnsservers`.
+
+| Аспект | Решение |
+|---|---|
+| Модуль | `native/core/mac_dns.cpp`, цель `zae_mac_dns` |
+| Интеграция с ядром | патч `native/patches/openvpn3/0001-macos-dns-service-configuration.patch` |
+| Восстановление | при разрыве сессии; после аварийного завершения — при следующем запуске помощника |
+| Запасной путь | `networksetup -setdnsservers`, если `SCPreferences` недоступен |
+| Владелец | только основная сессия; остальные получают `pull-filter ignore "dhcp-option DNS"` |
 
 ---
 

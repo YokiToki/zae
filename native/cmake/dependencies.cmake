@@ -17,14 +17,53 @@ include(FetchContent)
 
 include(${CMAKE_CURRENT_LIST_DIR}/../deps/versions.cmake)
 
+# DOWNLOAD_EXTRACT_TIMESTAMP появился в CMake 3.24. На более старых версиях
+# (в частности, на 3.22.1 из Android SDK, которую использует AGP) эта опция
+# не распознаётся и «съедает» значение URL_HASH, из-за чего загрузка
+# зависимостей падает. Поэтому опцию передаём только начиная с CMake 3.24.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    set(ZAE_DOWNLOAD_EXTRACT_TIMESTAMP DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+else()
+    set(ZAE_DOWNLOAD_EXTRACT_TIMESTAMP)
+endif()
+
 set(OPENVPN3_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/openvpn3"
     CACHE PATH "Каталог подмодуля OpenVPN 3 Core")
+
+# Все зависимости собираются статически.
+#
+# По умолчанию CMake строит разделяемые библиотеки (BUILD_SHARED_LIBS=ON).
+# Для zae это недопустимо: во-первых, в APK попадали лишние .so (jsoncpp),
+# во-вторых, mbedTLS 3.x собирает вспомогательные libeverest.dylib и
+# libp256m.dylib, а на macOS помощник устанавливается в
+# /Library/PrivilegedHelperTools, где рядом нет сторонних dylib.
+#
+# Значение выставляется до всех вызовов FetchContent, иначе зависимости,
+# подключённые раньше, успевают собраться как разделяемые.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Собирать статические библиотеки" FORCE)
 
 if(NOT EXISTS "${OPENVPN3_SOURCE_DIR}/CMakeLists.txt")
     message(FATAL_ERROR
         "Подмодуль OpenVPN 3 Core не найден в ${OPENVPN3_SOURCE_DIR}. "
         "Выполните: git submodule update --init --recursive")
 endif()
+
+# Патчи ZAE к исходникам ядра применяются к рабочему дереву подмодуля.
+# Список патчей лежит в native/patches/openvpn3, подмодуль остаётся
+# в состоянии upstream.
+execute_process(
+    COMMAND ${CMAKE_COMMAND}
+        -DOPENVPN3_SOURCE_DIR=${OPENVPN3_SOURCE_DIR}
+        -DOPENVPN3_PATCH_DIR=${CMAKE_CURRENT_LIST_DIR}/../patches/openvpn3
+        -P ${CMAKE_CURRENT_LIST_DIR}/apply_openvpn3_patches.cmake
+    RESULT_VARIABLE patch_result
+    OUTPUT_VARIABLE patch_output
+    ERROR_VARIABLE patch_output
+)
+if(NOT patch_result EQUAL 0)
+    message(FATAL_ERROR "Не удалось применить патчи ядра OpenVPN 3:\n${patch_output}")
+endif()
+message(STATUS "${patch_output}")
 
 # --- asio (только заголовки, требуется пропатченная версия) -----------------
 
@@ -37,7 +76,7 @@ FetchContent_Declare(asio
                   -DASIO_SOURCE_DIR=<SOURCE_DIR>
                   -DASIO_PATCH_DIR=${ASIO_PATCH_DIR}
                   -P ${CMAKE_CURRENT_LIST_DIR}/apply_asio_patches.cmake
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${ZAE_DOWNLOAD_EXTRACT_TIMESTAMP}
     SOURCE_SUBDIR asio-has-no-cmake-project
 )
 
@@ -64,7 +103,7 @@ set(ASIO_INCLUDE_DIR "${asio_SOURCE_DIR}/asio/include" CACHE PATH "Катало�
 FetchContent_Declare(lz4
     URL           "${LZ4_URL}"
     URL_HASH      SHA256=${LZ4_SHA256}
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${ZAE_DOWNLOAD_EXTRACT_TIMESTAMP}
     SOURCE_SUBDIR lz4-has-no-cmake-project
 )
 FetchContent_GetProperties(lz4)
@@ -99,7 +138,7 @@ set(JSONCPP_WITH_WARNING_AS_ERROR OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(jsoncpp
     URL           "${JSONCPP_URL}"
     URL_HASH      SHA256=${JSONCPP_SHA256}
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${ZAE_DOWNLOAD_EXTRACT_TIMESTAMP}
 )
 FetchContent_MakeAvailable(jsoncpp)
 
@@ -119,7 +158,7 @@ endif()
 FetchContent_Declare(xxhash
     URL           "${XXHASH_URL}"
     URL_HASH      SHA256=${XXHASH_SHA256}
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    ${ZAE_DOWNLOAD_EXTRACT_TIMESTAMP}
     SOURCE_SUBDIR xxhash-has-no-cmake-project
 )
 FetchContent_GetProperties(xxhash)
@@ -154,10 +193,24 @@ if(USE_MBEDTLS)
     set(USE_STATIC_MBEDTLS_LIBRARY ON CACHE BOOL "" FORCE)
     set(USE_SHARED_MBEDTLS_LIBRARY OFF CACHE BOOL "" FORCE)
 
+    # mbedTLS собирается отдельным CMake-проектом, и без явного типа сборки
+    # он наследует пустой CMAKE_BUILD_TYPE, то есть компилируется без
+    # оптимизаций. На Apple Silicon это даёт просадку скорости AEAD примерно
+    # в 10 раз (замер: native/bench/crypto_bench.cpp), поэтому тип сборки
+    # задаётся явно.
+    set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Тип сборки зависимостей" FORCE)
+
+    # Пользовательская конфигурация mbedTLS: разрешает проверку сертификата
+    # сервера без имени хоста (mbedTLS 3.6+). Идентификацию сервера OpenVPN
+    # выполняет самостоятельно, поэтому поведение совпадает с upstream-фиксом
+    # ee481a02, но без изменения подмодуля.
+    set(MBEDTLS_USER_CONFIG_FILE "${CMAKE_CURRENT_LIST_DIR}/mbedtls_user_config.h"
+        CACHE FILEPATH "Пользовательская конфигурация mbedTLS" FORCE)
+
     FetchContent_Declare(mbedtls
         URL           "${MBEDTLS_URL}"
         URL_HASH      SHA256=${MBEDTLS_SHA256}
-        DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+        ${ZAE_DOWNLOAD_EXTRACT_TIMESTAMP}
     )
     FetchContent_MakeAvailable(mbedtls)
 

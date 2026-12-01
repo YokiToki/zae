@@ -1,0 +1,31 @@
+# Тестовый профиль ZAE — вариант username/password.
+# Подключение: openvpn --config client-userpass.ovpn
+# Учётные данные: zae / zae-test (файл configs/users.txt)
+client
+dev tun
+proto udp
+remote @REMOTE@ @PORT@
+resolv-retry infinite
+nobind
+persist-key
+persist-tun
+remote-cert-tls server
+cipher AES-256-GCM
+auth-user-pass
+verb 3
+
+<ca>
+@CA@
+</ca>
+
+<cert>
+@CLIENT_CRT@
+</cert>
+
+<key>
+@CLIENT_KEY@
+</key>
+
+<tls-crypt>
+@TLS_CRYPT@
+</tls-crypt>

@@ -41,7 +41,15 @@ include(cmake/dependencies.cmake)
 add_subdirectory(core)
 
 # Привилегированный помощник macOS (LaunchDaemon).
-add_subdirectory(helper)
+#
+# Помощник работает только на macOS: он создаёт utun-интерфейсы и управляет
+# настройками сети через SystemConfiguration.
+if(APPLE)
+    add_subdirectory(helper)
+endif()
+
+# Бенчмарк крипто-бэкендов (mbedTLS и OpenSSL).
+add_subdirectory(bench)
 
 # JNI-обвязка для Android. Собирается только под Android.
 if(ANDROID)

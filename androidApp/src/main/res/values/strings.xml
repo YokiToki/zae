@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZAE</string>
+    <string name="vpn_notification_channel">VPN-соединение</string>
+    <string name="vpn_notification_title">VPN подключён</string>
+    <string name="vpn_notification_text">Трафик защищён</string>
 </resources>

@@ -10,9 +10,20 @@ target_include_directories(zae PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/../core/include"
 )
 
-target_link_libraries(zae PRIVATE zae_core)
+# zae_core использует API клиента ядра OpenVPN 3 (openvpn::ClientAPI::OpenVPNClient),
+# реализация которого находится в zae_openvpn3_static — без неё линковка
+# libzae.so падает с неопределёнными символами.
+target_link_libraries(zae PRIVATE zae_core zae_openvpn3_static zae_mac_dns)
 
 target_compile_features(zae PRIVATE cxx_std_20)
+
+# Выравнивание LOAD-сегментов под 16 КБ страницу памяти (Android 15+).
+#
+# NDK включает -Wl,-z,max-page-size=16384 только для 64-битных ABI,
+# поэтому для armeabi-v7a флаг задаётся явно.
+if(ANDROID)
+    target_link_options(zae PRIVATE "-Wl,-z,max-page-size=16384")
+endif()
 
 set_target_properties(zae PROPERTIES
     OUTPUT_NAME "zae"

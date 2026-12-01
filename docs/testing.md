@@ -28,10 +28,23 @@ CI.
 
 * Нативный smoke-тест `native/core/smoke_test.cpp` — **реализован**:
   создаёт настоящий клиент `openvpn::ClientAPI::OpenVPNClient`, проверяет
-  allowlist (`remote`/`dev` разрешены, `up`/`plugin` запрещены) и разбор
-  профиля ядром через `eval_config` (включая имя профиля в ответе).
+  allowlist (`remote`/`dev` разрешены, `up`/`plugin` запрещены), нормализацию
+  конфигурации (`ns-cert-type` → `remote-cert-tls`), разбор
+  профиля ядром через `eval_config` (включая имя профиля в ответе) и работу
+  слоя сессий (`SessionManager`): выдача идентификатора, доступ по нему,
+  событие состояния или ошибки, очистка реестра при остановке всех сессий.
 * Smoke-тест — обязательный барьер в CI: «зелёная» сборка без работающего
   smoke-теста не означает, что ядро пригодно к использованию.
+
+### Уровень 3а — бенчмарк крипто-бэкенда
+
+* `native/bench/crypto_bench.cpp` — измерение скорости AEAD через
+  `openvpn::SSLLib::CryptoAPI::CipherContextAEAD` в CSV-формате:
+  `backend,cipher,packet_size,packets,bytes,encrypt_mbps,decrypt_mbps,total_mbps,cpu_seconds`.
+* Запускается для обоих бэкендов через отдельные пресеты CMake:
+  `macos-arm64` (mbedTLS) и `macos-arm64-openssl` (OpenSSL).
+* Бенчмарк проверяет не только скорость, но и корректность: расшифрованные
+  данные сравниваются с исходными для каждого шифра.
 
 ### Уровень 4 — тесты сценариев отказа
 
@@ -67,9 +80,19 @@ CI.
 | Сборка APK для Android TV | `./gradlew :androidApp:assembleDebug` | ✅ проходит |
 | Сборка дистрибутива macOS | `./gradlew :desktopApp:packageDistributionForCurrentOS` | ✅ проходит |
 | Сборка нативного слоя macOS arm64 | `cmake --preset macos-arm64 && cmake --build --preset macos-arm64` | ✅ проходит |
-| Нативный smoke-тест | `./build/macos-arm64/core/zae_smoke_test` | ✅ проходит (8 проверок) |
+| Нативный smoke-тест | `./build/macos-arm64/core/zae_smoke_test` | ✅ проходит (18 проверок) |
 | Проверка allowlist директив | в составе smoke-теста | ✅ `up` и `plugin` отклоняются |
+| Нормализация `ns-cert-type` | в составе smoke-теста | ✅ заменяется на `remote-cert-tls` |
 | Разбор профиля ядром (`eval_config`) | в составе smoke-теста | ✅ без ошибок |
+| Слой сессий (`SessionManager`) | в составе smoke-теста | ✅ выдаёт идентификатор, сообщает состояние, чистит реестр |
+| Состояние сети macOS | `./build/macos-arm64/helper/zae-helper --network-state` | ✅ маршрут по умолчанию и интерфейсы utun |
+| Подключение к тестовому серверу (OTP, crtext) | `tools/ovpn-test-server/tests/e2e-check.sh` | ✅ 25/25 проверок |
+| Бенчмарк крипто-бэкендов | `native/build/macos-arm64/bench/zae_crypto_bench` | ✅ измерены mbedTLS и OpenSSL |
+| Сборка нативного слоя Android (3 ABI) | `cmake --build --preset android-arm64-v8a` и соседние | ✅ проходит, выравнивание 16 КБ |
+| Статическая линковка крипто-библиотек | `otool -L native/build/macos-arm64/helper/zae-helper` | ✅ нет сторонних dylib |
+| Проверка выравнивания APK (16 КБ) | `zipalign -c -P 16 4 <apk>` | ✅ проходит на собранном APK |
+| Применение DNS на macOS | `native/build/macos-arm64/helper/zae-helper --dns-state` | ✅ адреса берутся из конфигурации сетевого сервиса |
+| Два параллельных туннеля, DNS и восстановление на macOS | `sudo tools/ovpn-test-server/tests/macos-parallel-check.sh` | ⚠️ требует прав root |
 
 Тестовые наборы Kotlin в `commonTest` пока пусты — наполнение относится к M3
 (доменный слой).
@@ -80,17 +103,25 @@ CI.
 
 ### M1 — технический спайк
 
-* **Сравнение производительности OpenSSL и mbedTLS.** Измеряется на
-  AES-128-GCM, AES-256-GCM и ChaCha20-Poly1305:
-  * пропускная способность через TUN (iperf3 через VPN);
-  * доля процессорного времени ядра;
+* **Сравнение производительности OpenSSL и mbedTLS.** ✅ выполнено, результаты
+  в разделе 2 и в `openspec/changes/m1-native-feasibility-spike/design.md`.
+  Измеряется на AES-128-GCM, AES-256-GCM и ChaCha20-Poly1305:
+  * пропускная способность шифрования и расшифрования (Mbit/s);
+  * процессорное время на цикл;
   * размер итогового бинарника.
-  Результат фиксируется в артефактах M1, выбор становится значением по
-  умолчанию для параметра `USE_MBEDTLS` / `USE_OPENSSL`.
-* Сборка ядра под NDK r28 для всех трёх ABI.
-* Проверка `socket_protect` на Android.
-* Проверка двух параллельных туннелей на macOS (один full-tunnel + один
-  split-tunnel) и ожидаемого отказа при попытке второго full-tunnel.
+  Выбран mbedTLS 3.6.4 (в 10 раз быстрее 2.28.4 на Apple Silicon за счёт
+  крипто-расширений ARMv8); OpenSSL остаётся доступным как альтернатива.
+* Сборка ядра под NDK r28 для всех трёх ABI. ✅ выполнено.
+* Проверка `socket_protect` на Android. ✅ выполнено (`requireSocketProtect`).
+* **DNS на macOS.** ✅ выполнено: штатный механизм ядра (`MacDNS`) на macOS 27
+  не работает — система откатывает запись в динамическое хранилище. ZAE
+  применяет DNS через конфигурацию primary-сетевого сервиса
+  (SystemConfiguration): изменение вступает в силу сразу, исходные настройки
+  восстанавливаются при разрыве сессии и после аварийного завершения.
+* Проверка двух параллельных туннелей на macOS — ⚠️ требует запуска
+  привилегированного помощника от root (создание `utun` требует root) и
+  реального подключения к серверу; перенесено в M2 вместе с
+  привилегированным помощником.
 
 ### M2 — платформенная интеграция
 

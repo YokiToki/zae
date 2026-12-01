@@ -5,6 +5,9 @@ agp = "9.3.1"
 android-compileSdk = "37"
 android-minSdk = "28"
 android-targetSdk = "37"
+# Версия NDK для сборки нативной библиотеки libzae.so (lib/ внутри APK).
+# NDK r28 нужен для поддержки устройств с 16 КБ страницей памяти (Android 15+).
+android-ndk = "28.0.13004108"
 androidx-activity-compose = "1.13.0"
 androidx-core-ktx = "1.19.0"
 androidx-tv-material = "1.1.0"

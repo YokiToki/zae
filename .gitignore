@@ -45,3 +45,7 @@ native/openvpn3/deps/
 
 # Служебные данные DeepSeek Harness
 .dsh/
+
+# Python
+__pycache__/
+*.pyc

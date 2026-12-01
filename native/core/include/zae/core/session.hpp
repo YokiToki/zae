@@ -11,6 +11,8 @@
 #include <string>
 #include <vector>
 
+#include "zae/core/tun_provider.hpp"
+
 namespace zae::core {
 
 /// Состояние сессии. Дублирует состояния, видимые в Kotlin (TunnelState).
@@ -48,9 +50,46 @@ struct SessionEvent {
 /// Подписка на события сессии.
 using EventSink = std::function<void(const SessionEvent&)>;
 
+/// Защита транспортного сокета от маршрутизации через сам VPN.
+///
+/// Вызывается ядром из потока соединения для каждого сокета, через который
+/// идёт трафик к серверу. На Android реализация вызывает
+/// `VpnService.protect(fd)`, на macOS достаточно вернуть true.
+using SocketProtectCallback = std::function<bool(int socket, const std::string& remote, bool ipv6)>;
+
+/// Параметры запуска сессии.
+struct SessionOptions {
+    /// Источник тун-интерфейса. На macOS не нужен: ядро поднимает utun само.
+    std::shared_ptr<TunProvider> tun;
+
+    /// Защита транспортных сокетов. По умолчанию сокеты не защищаются.
+    SocketProtectCallback protect;
+
+    /// Требовать защиту транспортных сокетов.
+    ///
+    /// На Android это обязательное условие: без `protect()` транспорт к
+    /// серверу завернётся в сам туннель и соединение не установится.
+    /// На macOS защита не нужна — ядро само добавляет маршрут в обход
+    /// туннеля для адреса сервера.
+    bool requireSocketProtect = false;
+
+    /// Применять ли DNS-сервер туннеля системно.
+    ///
+    /// На macOS ядро записывает DNS в конфигурацию primary-сетевого сервиса
+    /// (`Setup:/Network/Service/<uuid>/DNS`). Это единственный глобальный
+    /// слот, поэтому применять его может только одно соединение: второе
+    /// перезаписало бы DNS первого. По политике D5 системный DNS
+    /// применяет основное соединение, а дополнительные используют
+    /// split-DNS (доменные запросы) и не трогают системные настройки.
+    ///
+    /// Если значение равно false, push-опция `dhcp-option DNS` отбрасывается
+    /// ядром, и системные DNS-серверы не меняются.
+    bool applySystemDns = true;
+};
+
 /// Управление жизненным циклом одной VPN-сессии.
 class Session {
-public:
+  public:
     Session(std::string id, std::string profileId);
     ~Session();
 
@@ -58,7 +97,11 @@ public:
     Session& operator=(const Session&) = delete;
 
     /// Запускает подключение по конфигурации.
-    void start(const std::string& config, EventSink sink);
+    ///
+    /// Возвращает текст ошибки, если конфигурацию не удалось разобрать.
+    /// В противном случае подключение выполняется в отдельном потоке,
+    /// а прогресс передаётся в sink.
+    std::string start(const std::string& config, EventSink sink, SessionOptions options = {});
 
     /// Останавливает сессию.
     void stop();
@@ -71,7 +114,7 @@ public:
     void provideChallengeResponse(const std::string& response);
     void cancelAuth();
 
-private:
+  private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

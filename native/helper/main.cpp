@@ -1,19 +1,41 @@
 // Привилегированный помощник ZAE для macOS.
 //
-// В M0 — минимальная заготовка: разбор аргументов и вывод справки.
-// Полноценный LaunchDaemon, IPC-сервер и управление маршрутами/DNS — M2.
+// Помощник поднимает VPN-сессии ядра OpenVPN 3 Core. На macOS ядро само
+// создаёт интерфейс utun и настраивает маршруты и DNS (командами /sbin/route
+// и /sbin/ifconfig), поэтому помощнику достаточно проверить конфликт
+// маршрутов до подключения и корректно завершить сессию.
+//
+// В M2 добавляется режим LaunchDaemon с IPC-сервером.
 
+#include <atomic>
+#include <array>
 #include <chrono>
+#include <csignal>
 #include <cstring>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <mutex>
+#include <sstream>
 #include <string>
 #include <thread>
+#include <vector>
 
+#include <poll.h>
+#include <unistd.h>
+
+#include "network_state.hpp"
 #include "zae/core/config_validator.hpp"
+#include "zae/core/mac_dns.hpp"
+#include "zae/core/session_manager.hpp"
 
 namespace {
+
+std::atomic<bool> g_interrupted{false};
+
+extern "C" void handleSignal(int) {
+    g_interrupted.store(true);
+}
 
 void printUsage() {
     std::cout << "zae-helper — привилегированный помощник ZAE (macOS)\n"
@@ -22,10 +44,310 @@ void printUsage() {
               << "  zae-helper --version\n"
               << "  zae-helper --daemon\n"
               << "  zae-helper --check-config <файл.ovpn>\n"
-              << "  zae-helper --allowed-directives\n";
+              << "  zae-helper --allowed-directives\n"
+              << "  zae-helper --connect <файл.ovpn> [<файл.ovpn> ...]\n"
+              << "      [--user <логин>] [--pass <пароль>] [--response <ответ на challenge>]\n"
+              << "  zae-helper --network-state\n"
+              << "  zae-helper --dns-state\n"
+              << "  zae-helper --restore-dns\n"
+              << "  zae-helper --dns-set <setup|state> <адрес>\n"
+              << "\n"
+              << "В режиме --connect помощник принимает команды в стандартном вводе:\n"
+              << "  stop <идентификатор сессии> — остановить сессию\n"
+              << "  state                     — вывести состояния сессий\n"
+              << "  quit                      — остановить все сессии и выйти\n";
 }
 
+std::string readFile(const std::string& path, bool& ok) {
+    std::ifstream file(path);
+    if (!file) {
+        ok = false;
+        return {};
+    }
+    ok = true;
+    return std::string((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+}
+
+/// Признак того, что профиль перенаправляет весь трафик в туннель.
+///
+/// Используется только для диагностики: решение о конфликте маршрутов
+/// принимает менеджер сессий (zae::core::SessionManager), который сравнивает
+/// маршрутные планы всех активных соединений.
+bool isFullTunnelProfile(const std::string& config) {
+    std::istringstream stream(config);
+    std::string line;
+    while (std::getline(stream, line)) {
+        const auto hash = line.find('#');
+        if (hash != std::string::npos) {
+            line = line.substr(0, hash);
+        }
+        if (line.rfind("redirect-gateway", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void printNetworkState() {
+    const auto route = zae::helper::queryDefaultRoute();
+    std::cout << "Маршрут по умолчанию: ";
+    if (route.valid) {
+        std::cout << route.gateway << " (" << route.interface << ')';
+    } else {
+        std::cout << "не найден";
+    }
+    std::cout << '\n';
+
+    const auto utuns = zae::helper::activeUtunInterfaces();
+    std::cout << "Активные интерфейсы utun: ";
+    if (utuns.empty()) {
+        std::cout << "нет";
+    } else {
+        for (size_t i = 0; i < utuns.size(); ++i) {
+            if (i > 0) {
+                std::cout << ", ";
+            }
+            std::cout << utuns[i];
+        }
+    }
+    std::cout << '\n';
+
+    std::cout << "Full-tunnel активен: " << (zae::helper::isFullTunnelActive() ? "да" : "нет")
+              << '\n';
+}
+
+/// Выводит состояние DNS в динамическом хранилище SystemConfiguration.
+///
+/// Формат — «ключ: значение», по одному ключу на строку: так вывод удобно
+/// разбирать в проверочных скриптах.
+///
+/// Ключ service-servers содержит адреса DNS из конфигурации primary-сервиса.
+/// Именно их macOS применяет к системе: записи динамического хранилища
+/// (setup-servers) система откатывает.
+void printDnsState() {
+    const auto dns = zae::helper::queryDnsState();
+    std::cout << "valid: " << (dns.valid ? "yes" : "no") << '\n';
+    std::cout << "primary-service: " << dns.primaryService << '\n';
+    std::cout << "service-servers: ";
+    const auto servers = zae::core::macdns::effectiveServers();
+    for (size_t i = 0; i < servers.size(); ++i) {
+        if (i != 0) std::cout << ' ';
+        std::cout << servers[i];
+    }
+    std::cout << '\n';
+    std::cout << "setup-servers: " << dns.setupServers << '\n';
+    std::cout << "setup-search-domains: " << dns.setupSearchDomains << '\n';
+    std::cout << "state-servers: " << dns.stateServers << '\n';
+    std::cout << "split-servers: " << dns.splitServers << '\n';
+    std::cout << "split-domains: " << dns.splitDomains << '\n';
+}
+
+/// Учётные данные, передаваемые помощнику из командной строки.
+struct Credentials {
+    std::string username;
+    std::string password;
+    bool valid = false;
+};
+Credentials g_credentials;
+
+/// Ответ на текстовый challenge (crtext), передаваемый из командной строки.
+std::string g_challengeResponse;
+bool g_challengeResponseValid = false;
+
+/// Сессии, ожидающие повторной передачи учётных данных.
+std::vector<std::pair<std::string, std::shared_ptr<std::atomic<bool>>>> g_authFlags;
+
+/// Сессии, ожидающие ответа на текстовый challenge.
+std::vector<std::pair<std::string, std::shared_ptr<std::atomic<bool>>>> g_challengeFlags;
+
+/// Поднимает одну сессию и печатает её события.
+bool connectProfile(zae::core::SessionManager& manager, const std::string& path,
+                    std::mutex& outputMutex) {
+    bool ok = false;
+    const auto config = readFile(path, ok);
+    if (!ok) {
+        std::cerr << "Не удалось открыть файл: " << path << '\n';
+        return false;
+    }
+
+    const auto validation = zae::core::validateConfig(config);
+    if (!validation.valid) {
+        std::cerr << "Конфигурация отклонена: " << validation.error << '\n';
+        return false;
+    }
+
+    // Конфликт маршрутов: второй full-tunnel отклоняется, пока маршрут по
+    // умолчанию уже перенаправлен в туннель. Решение принимает менеджер
+    // сессий: он сравнивает маршрутные планы всех активных соединений и
+    // отклоняет конфликтующие. Дополнительная системная проверка нужна,
+    // когда маршрут по умолчанию перенаправлен не нашим соединением.
+    if (isFullTunnelProfile(config) && zae::helper::isFullTunnelActive()) {
+        const auto route = zae::helper::queryDefaultRoute();
+        std::cerr << "Отказано: маршрут по умолчанию уже перенаправлен в " << route.interface
+                  << ". Второе full-tunnel соединение недопустимо.\n";
+        return false;
+    }
+
+    const auto profileId = path;
+    std::shared_ptr<std::atomic<bool>> needsAuth = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<std::atomic<bool>> needsChallenge = std::make_shared<std::atomic<bool>>(false);
+
+    // Идентификатор сессии известен только после createSession, поэтому он
+    // хранится в общей ячейке: события помечаются им, чтобы параллельные
+    // соединения не путались в выводе.
+    auto sessionIdCell = std::make_shared<std::string>();
+
+    const auto id = manager.createSession(
+        profileId, config,
+        [&outputMutex, needsAuth, needsChallenge, sessionIdCell](const zae::core::SessionEvent& event) {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            const auto& sessionId = *sessionIdCell;
+
+            switch (event.kind) {
+            case zae::core::SessionEvent::Kind::StateChanged:
+                std::cout << '[' << sessionId << " состояние] "
+                          << static_cast<int>(event.state) << '\n';
+                break;
+            case zae::core::SessionEvent::Kind::AuthRequired:
+                std::cout << '[' << sessionId << " учётные данные] "
+                          << (event.challenge.isDynamic ? "динамический challenge: "
+                                                        : "нужен ввод: ")
+                          << event.challenge.challenge << '\n';
+                if (event.challenge.isDynamic) {
+                    // Текстовый challenge: ответ уходит по control-каналу,
+                    // сессия при этом не прерывается.
+                    needsChallenge->store(true);
+                } else {
+                    needsAuth->store(true);
+                }
+                break;
+            case zae::core::SessionEvent::Kind::Stats:
+                std::cout << '[' << sessionId << " статистика] принято " << event.stats.bytesIn
+                          << " Б, отправлено " << event.stats.bytesOut << " Б\n";
+                break;
+            case zae::core::SessionEvent::Kind::Error:
+                std::cout << '[' << sessionId << " ошибка] " << event.message << '\n';
+                break;
+            case zae::core::SessionEvent::Kind::Log:
+                std::cout << '[' << sessionId << " журнал] " << event.message << '\n';
+                break;
+            }
+            std::cout.flush();
+        });
+
+    *sessionIdCell = id;
+
+    // Учётные данные передаются сразу после создания сессии: если сервер
+    // уже запросил ввод, он будет обработан при первом обращении.
+    if (g_credentials.valid) {
+        auto session = manager.session(id);
+        if (session) {
+            session->provideCredentials(g_credentials.username, g_credentials.password);
+        }
+    }
+
+    std::cout << "Сессия " << id << " запущена для профиля " << path << '\n';
+    g_authFlags.emplace_back(id, needsAuth);
+    g_challengeFlags.emplace_back(id, needsChallenge);
+    return true;
+}
+
+/// Выполняет одну команду канала управления.
+void handleCommand(const std::string& line,
+                   zae::core::SessionManager& manager,
+                   std::mutex& outputMutex) {
+    std::istringstream stream(line);
+    std::string command;
+    stream >> command;
+
+    if (command == "stop") {
+        std::string sessionId;
+        stream >> sessionId;
+        if (sessionId.empty()) {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            std::cout << "команда stop требует идентификатор сессии\n";
+            std::cout.flush();
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(outputMutex);
+            std::cout << "остановка сессии " << sessionId << '\n';
+            std::cout.flush();
+        }
+        // stopSession() ждёт завершения потока подключения, а поток может
+        // прислать событие, которое печатается под тем же мьютексом:
+        // блокировку здесь снимать нельзя.
+        manager.stopSession(sessionId);
+    } else if (command == "state") {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "--- состояния ---\n";
+        for (const auto& [sessionId, session] : manager.sessions()) {
+            std::cout << "[" << sessionId << "] состояние="
+                      << static_cast<int>(session->state()) << '\n';
+        }
+        std::cout.flush();
+    } else if (command == "quit") {
+        g_interrupted.store(true);
+    } else if (command.empty()) {
+        return;
+    } else {
+        std::lock_guard<std::mutex> lock(outputMutex);
+        std::cout << "неизвестная команда: " << command << '\n';
+        std::cout.flush();
+    }
+}
+
+/// Читает команды из стандартного ввода и управляет сессиями.
+///
+/// Канал нужен для проверок: сценарий останавливает одну из параллельных
+/// сессий и смотрит, что произошло с системными настройками. В M2 тот же
+/// канал заменяется IPC-сервером LaunchDaemon.
+///
+/// Чтение выполняется через poll(): так поток завершается по флагу
+/// прерывания, а не блокируется в getline навечно.
+void runCommandLoop(zae::core::SessionManager& manager, std::mutex& outputMutex) {
+    std::string buffer;
+    std::array<char, 512> chunk{};
+
+    while (!g_interrupted.load()) {
+        struct pollfd descriptor {};
+        descriptor.fd = STDIN_FILENO;
+        descriptor.events = POLLIN;
+
+        const int ready = ::poll(&descriptor, 1, 200);
+        if (ready <= 0) {
+            continue;
+        }
+
+        const auto read = ::read(STDIN_FILENO, chunk.data(), chunk.size());
+        if (read <= 0) {
+            // Стандартный ввод закрыт: команды больше не поступят. Помощник
+            // при этом продолжает работать — его останавливает сигнал.
+            return;
+        }
+
+        buffer.append(chunk.data(), static_cast<size_t>(read));
+
+        size_t position = 0;
+        while ((position = buffer.find('\n')) != std::string::npos) {
+            const auto line = buffer.substr(0, position);
+            buffer.erase(0, position + 1);
+            handleCommand(line, manager, outputMutex);
+        }
+    }
+}
 } // namespace
+
+/// Восстанавливает настройки DNS, оставшиеся после аварийного завершения.
+///
+/// Файл состояния удаляется помощником при штатном разрыве сессии, поэтому
+/// его наличие означает, что прошлый процесс был завершён аварийно.
+void restoreStaleDnsState() {
+    if (!zae::core::macdns::restoreFromStateFile()) {
+        return;
+    }
+    std::cout << "zae-helper: настройки DNS восстановлены после аварийного завершения\n";
+}
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -45,6 +367,11 @@ int main(int argc, char** argv) {
         // /var/run/zae/helper.sock, реализуется в M2; на этом этапе
         // помощник подтверждает запуск и держит процесс живым, чтобы
         // launchd не перезапускал его в цикле.
+        //
+        // Перед стартом восстанавливаем настройки DNS, оставшиеся после
+        // аварийного завершения прошлого процесса: launchd перезапускает
+        // помощник, и тот возвращает системный DNS к исходному состоянию.
+        restoreStaleDnsState();
         std::cout << "zae-helper: запуск в режиме LaunchDaemon\n";
         std::cout << "zae-helper: IPC-сервер будет реализован в M2\n";
         while (true) {
@@ -59,20 +386,55 @@ int main(int argc, char** argv) {
         return 0;
     }
 
+    if (command == "--network-state") {
+        printNetworkState();
+        return 0;
+    }
+
+    if (command == "--dns-state") {
+        printDnsState();
+        return 0;
+    }
+
+    if (command == "--restore-dns") {
+        // Возврат системного DNS к исходному состоянию после аварийного
+        // завершения процесса. В рабочем режиме это делает launchd при
+        // перезапуске помощника.
+        if (!zae::core::macdns::restoreFromStateFile()) {
+            std::cout << "Настройки DNS не менялись, восстановление не требуется\n";
+            return 0;
+        }
+        std::cout << "Настройки DNS восстановлены\n";
+        return 0;
+    }
+
+    if (command == "--dns-set") {
+        if (argc < 4) {
+            std::cerr << "Укажите зону (setup или state) и адрес DNS-сервера\n";
+            return 1;
+        }
+        const std::string zone = argv[2];
+        const std::string address = argv[3];
+        if (!zae::helper::applyDnsServers(zone, address)) {
+            std::cerr << "Не удалось записать DNS-сервер " << address << " в зону " << zone << '\n';
+            return 1;
+        }
+        std::cout << "DNS-сервер " << address << " записан в зону " << zone << '\n';
+        return 0;
+    }
+
     if (command == "--check-config") {
         if (argc < 3) {
             std::cerr << "Укажите путь к конфигурации\n";
             return 1;
         }
 
-        std::ifstream config(argv[2]);
-        if (!config) {
+        bool ok = false;
+        const auto contents = readFile(argv[2], ok);
+        if (!ok) {
             std::cerr << "Не удалось открыть файл: " << argv[2] << '\n';
             return 1;
         }
-
-        const std::string contents((std::istreambuf_iterator<char>(config)),
-                                   std::istreambuf_iterator<char>());
 
         const auto result = zae::core::validateConfig(contents);
         if (!result.valid) {
@@ -81,6 +443,121 @@ int main(int argc, char** argv) {
         }
 
         std::cout << "Конфигурация корректна\n";
+        return 0;
+    }
+
+    if (command == "--connect") {
+        if (argc < 3) {
+            std::cerr << "Укажите путь к конфигурации\n";
+            return 1;
+        }
+
+        // Перед подключением возвращаем системный DNS к исходному состоянию:
+        // прошлый процесс мог быть завершён аварийно.
+        restoreStaleDnsState();
+
+        std::vector<std::string> profiles;
+        for (int i = 2; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "--user" && i + 1 < argc) {
+                g_credentials.username = argv[++i];
+                g_credentials.valid = true;
+            } else if (arg == "--pass" && i + 1 < argc) {
+                g_credentials.password = argv[++i];
+                g_credentials.valid = true;
+            } else if (arg == "--response" && i + 1 < argc) {
+                g_challengeResponse = argv[++i];
+                g_challengeResponseValid = true;
+            } else if (arg.rfind("--", 0) == 0) {
+                std::cerr << "Неизвестный параметр: " << arg << '\n';
+                return 1;
+            } else {
+                profiles.push_back(arg);
+            }
+        }
+
+        if (profiles.empty()) {
+            std::cerr << "Укажите путь к конфигурации\n";
+            return 1;
+        }
+
+        std::signal(SIGINT, handleSignal);
+        std::signal(SIGTERM, handleSignal);
+
+        zae::core::SessionManager manager;
+        std::mutex outputMutex;
+
+        int started = 0;
+        for (const auto& profile : profiles) {
+            if (connectProfile(manager, profile, outputMutex)) {
+                ++started;
+            } else {
+                std::cerr << "Сессия для " << profile << " не запущена\n";
+            }
+        }
+
+        if (started == 0) {
+            return 1;
+        }
+
+        std::cout << "Ожидание сигнала завершения (Ctrl-C)\n";
+        std::thread commandThread(runCommandLoop, std::ref(manager), std::ref(outputMutex));
+        int summaryCounter = 0;
+        while (!g_interrupted.load()) {
+            // Повторная передача учётных данных: сервер мог отвергнуть
+            // предыдущую пару и запросить ввод снова.
+            if (g_credentials.valid) {
+                for (const auto& [id, flag] : g_authFlags) {
+                    if (!flag->exchange(false)) {
+                        continue;
+                    }
+                    auto session = manager.session(id);
+                    if (session) {
+                        session->provideCredentials(g_credentials.username, g_credentials.password);
+                    }
+                }
+            }
+            // Ответ на текстовый challenge: уходит по control-каналу.
+            if (g_challengeResponseValid) {
+                for (const auto& [id, flag] : g_challengeFlags) {
+                    if (!flag->exchange(false)) {
+                        continue;
+                    }
+                    auto session = manager.session(id);
+                    if (session) {
+                        session->provideChallengeResponse(g_challengeResponse);
+                    }
+                }
+            }
+            // Сводка по всем сессиям: показывает независимость состояний и
+            // счётчиков параллельных соединений.
+            if (++summaryCounter >= 25) {
+                summaryCounter = 0;
+                std::lock_guard<std::mutex> lock(outputMutex);
+                std::cout << "--- сводка ---" << '\n';
+                for (const auto& [sessionId, session] : manager.sessions()) {
+                    const auto stats = session->stats();
+                    std::cout << "[" << sessionId << "] состояние="
+                              << static_cast<int>(session->state())
+                              << " в=" << stats.bytesIn << " out=" << stats.bytesOut << '\n';
+                }
+                std::cout.flush();
+            }
+
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+
+        std::cout << "Остановка сессий\n";
+        manager.stopAll();
+
+        // Поток чтения команд завершается по флагу прерывания.
+        g_interrupted.store(true);
+        commandThread.join();
+
+        // После остановки маршрут по умолчанию должен вернуться к исходному.
+        std::cout << "Состояние сети после отключения:\n";
+        printNetworkState();
+
         return 0;
     }
 

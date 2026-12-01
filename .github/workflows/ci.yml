@@ -59,6 +59,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Модуль androidApp собирает нативную библиотеку libzae.so через AGP,
+      # поэтому в CI нужен NDK и CMake той же версии, что и в gradle/libs.versions.toml.
+      - name: Android SDK, NDK и CMake
+        uses: android-actions/setup-android@v3
+
+      - name: Установка NDK и CMake
+        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1"
+
       - name: Кэш Gradle
         uses: actions/cache@v4
         with:
@@ -154,6 +162,9 @@ jobs:
     needs: [gradle]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Подмодуль с исходниками ядра OpenVPN 3 Core нужен для сборки libzae.so.
+          submodules: recursive
 
       - uses: actions/setup-java@v4
         with:
@@ -162,8 +173,31 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Android SDK, NDK и CMake
+        uses: android-actions/setup-android@v3
+
+      - name: Установка NDK, CMake и build-tools
+        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "build-tools;35.0.0"
+
       - name: Сборка Android APK
         run: ./gradlew :androidApp:assembleRelease
+
+      - name: Проверка наличия нативной библиотеки в APK
+        run: |
+          set -euo pipefail
+          APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -n 1)
+          echo "Проверяем APK: $APK"
+          unzip -l "$APK" | grep 'lib/arm64-v8a/libzae.so'
+
+      - name: Проверка выравнивания APK под 16 КБ страницу
+        run: |
+          set -euo pipefail
+          APK=$(ls androidApp/build/outputs/apk/release/*.apk | head -n 1)
+          # zipalign -c -P 16 4 проверяет, что нативные библиотеки в APK
+          # выровнены под 16 КБ страницу (требование Android 15+).
+          ZIPALIGN="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/zipalign | sort -V | tail -n 1)"
+          echo "Используем $ZIPALIGN"
+          "$ZIPALIGN" -c -P 16 4 "$APK"
 
       - name: Публикация артефактов
         uses: actions/upload-artifact@v4

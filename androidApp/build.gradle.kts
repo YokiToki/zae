@@ -20,12 +20,40 @@ android {
     namespace = "io.github.yokitoki.zae.tv"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
+    // Версия NDK, которой собирается нативная библиотека libzae.so.
+    ndkVersion = libs.versions.android.ndk.get()
+
     defaultConfig {
         applicationId = "io.github.yokitoki.zae.tv"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "0.1.0"
+
+        // ABI, для которых собирается нативный слой (libzae.so).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
+    }
+
+    // Сборка нативной библиотеки libzae.so через AGP.
+    //
+    // AGP использует собственный toolchain-файл NDK, а не
+    // native/cmake/toolchains/android.cmake: пресеты CMakePresets.json при
+    // сборке из Gradle не применяются.
+    externalNativeBuild {
+        cmake {
+            path = file("../native/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
+    // Нативные библиотеки упаковываются без legacy-раскладки (extractNativeLibs=false),
+    // чтобы APK был совместим с требованием выравнивания под 16 КБ страницу.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
     }
 
     buildTypes {
