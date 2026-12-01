@@ -54,9 +54,8 @@ void printUsage() {
               << "  zae-helper --dns-selftest\n"
               << "  zae-helper --dns-fallback-test\n"
               << "  zae-helper --dns-damage-test\n"
-              << "  zae-helper --dns-cleanup\n"
               << "  zae-helper --restore-dns\n"
-              << "  zae-helper --dns-set <setup|state> <адрес>\n"
+              << "  zae-helper --dns-ownership\n"              << "  zae-helper --dns-set <setup|state> <адрес>\n"
               << "\n"
               << "В режиме --connect помощник принимает команды в стандартном вводе:\n"
               << "  stop <идентификатор сессии> — остановить сессию\n"
@@ -146,6 +145,9 @@ void printDnsState() {
     std::cout << "state-servers: " << dns.stateServers << '\n';
     std::cout << "split-servers: " << dns.splitServers << '\n';
     std::cout << "split-domains: " << dns.splitDomains << '\n';
+    std::cout << "ownership: " << zae::core::macdns::ownershipState() << '\n';
+    std::cout << "foreign-artifacts: "
+              << (zae::core::macdns::upstreamArtifactsPresent() ? "yes" : "no") << '\n';
 }
 
 /// Учётные данные, передаваемые помощнику из командной строки.
@@ -442,12 +444,26 @@ int runDnsDamageTest() {
         return 1;
     }
 
-    // Имитация реальной аварии: адреса DNS убираются из обоих слоёв
-    // настроек сервиса — из конфигурации и из применённого состояния.
-    // Именно так система остаётся без работающего резолвера.
+    // Исходные ручные адреса сервиса: их нужно вернуть в неизменном виде.
+    const auto originalManual = zae::core::macdns::effectiveServers();
+
+    // Имитация реальной аварии: ручные адреса убираются из конфигурации
+    // сервиса, а применённое состояние очищается — именно так система
+    // остаётся без работающего резолвера.
+    //
+    // Заметим: конфигурация сервиса изменяется тем же путём, что и в
+    // рабочем коде ZAE. Иначе проверка была бы недействительной: сбой
+    // конфигурации, записанной в динамическое хранилище, система
+    // откатывает, и DNS продолжает работать.
     zae::core::macdns::rememberFallbackServers(before);
-    if (!zae::helper::applyDnsServers("setup", "") || !zae::helper::applyDnsServers("state", "")) {
+    std::string writeError;
+    if (!zae::core::macdns::writeSystemServers({}, &writeError)) {
+        std::cout << "  ПРОВАЛ: не удалось очистить конфигурацию DNS: " << writeError << '\n';
+        return 1;
+    }
+    if (!zae::helper::applyDnsServers("state", "")) {
         std::cout << "  ПРОВАЛ: не удалось имитировать сброс DNS\n";
+        zae::core::macdns::writeSystemServers(originalManual, &writeError);
         return 1;
     }
     std::cout << "  имитация сброса DNS выполнена\n";
@@ -474,14 +490,13 @@ int runDnsDamageTest() {
     if (!zae::helper::resolvesHostname("example.com", 15)) {
         std::cout << "  ПРОВАЛ: система не разрешает имена после восстановления\n";
         std::string writeError;
-        zae::core::macdns::writeSystemServers(before, &writeError);
+        zae::core::macdns::writeSystemServers(originalManual, &writeError);
         return 1;
     }
     std::cout << "  система разрешает имена\n";
 
     // Возвращаем исходное состояние, чтобы проверка ничего не меняла.
-    std::string writeError;
-    zae::core::macdns::writeSystemServers(before, &writeError);
+    zae::core::macdns::writeSystemServers(originalManual, &writeError);
     std::cout << "Проверка устойчивости к потере DNS пройдена\n";
     return 0;
 }
@@ -619,13 +634,61 @@ int main(int argc, char** argv) {
         return runDnsFallbackTest();
     }
 
-    if (command == "--dns-cleanup") {
+    if (command == "--dns-idle-check") {
+        // Проверка отсутствия вмешательства: ZAE запущена, туннеля нет.
+        // Настройки DNS в такой ситуации меняться не должны: система DNS
+        // может принадлежать другому клиенту OpenVPN.
+        //
+        // Команда вызывает ту же проверку работоспособности, что и снятие
+        // туннеля, и сообщает, изменилось ли что-нибудь.
+        const auto before = zae::core::macdns::effectiveServers();
         std::string error;
-        if (!zae::core::macdns::cleanupUpstreamArtifacts(&error)) {
-            std::cerr << "Не удалось удалить служебные ключи DNS: " << error << '\n';
+        const bool functional = zae::core::macdns::ensureFunctional(&error);
+        const auto after = zae::core::macdns::effectiveServers();
+
+        std::cout << "functional: " << (functional ? "yes" : "no") << '\n';
+        std::cout << "error: " << error << '\n';
+        std::cout << "servers-before:";
+        for (const auto &server : before) {
+            std::cout << ' ' << server;
+        }
+        std::cout << '\n';
+        std::cout << "servers-after:";
+        for (const auto &server : after) {
+            std::cout << ' ' << server;
+        }
+        std::cout << '\n';
+        std::cout << "ownership: " << zae::core::macdns::ownershipState() << '\n';
+        std::cout << "foreign-artifacts: "
+                  << (zae::core::macdns::upstreamArtifactsPresent() ? "yes" : "no") << '\n';
+        return 0;
+    }
+
+    if (command == "--dns-ownership") {
+        // Диагностика: кто управляет конфигурацией DNS primary-сервиса.
+        // Команда только читает состояние и ничего не изменяет.
+        std::cout << "ownership: " << zae::core::macdns::ownershipState() << '\n';
+        std::cout << "foreign-artifacts: "
+                  << (zae::core::macdns::upstreamArtifactsPresent() ? "yes" : "no") << '\n';
+        std::cout << "applied-by-zae: " << (zae::core::macdns::isApplied() ? "yes" : "no") << '\n';
+        return 0;
+    }
+
+    if (command == "--dns-store-write") {
+        // Диагностическая команда: запись адресов DNS через динамическое
+        // хранилище настроек. Путь не требует блокировки SystemConfiguration
+        // и сохраняет служебные ключи других клиентов OpenVPN.
+        std::vector<std::string> servers(argv + 2, argv + argc);
+        std::string error;
+        if (!zae::core::macdns::writeSystemServersViaStore(servers, &error)) {
+            std::cerr << "Не удалось записать адреса DNS: " << error << '\n';
             return 1;
         }
-        std::cout << "Служебные ключи штатного механизма DNS удалены\n";
+        std::cout << "Адреса записаны через динамическое хранилище:";
+        for (const auto &server : servers) {
+            std::cout << ' ' << server;
+        }
+        std::cout << '\n';
         return 0;
     }
 

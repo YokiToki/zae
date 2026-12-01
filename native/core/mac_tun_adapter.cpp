@@ -103,15 +103,10 @@ MacTunAdapter::~MacTunAdapter() {
 }
 
 int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) {
-    // Служебные ключи штатного механизма DNS ядра удаляются до подъёма
-    // туннеля: если они остались в системе, resetdns ядра при завершении
-    // сотрёт ServerAddresses, то есть оставит систему без DNS.
-    std::string artifactError;
-    macdns::cleanupUpstreamArtifacts(&artifactError);
-
-    // DNS забираем до очистки: применяем его сами, потому что штатный
-    // механизм ядра пишет в динамическое хранилище, а macOS 27 такую
-    // запись откатывает.
+    // DNS забираем сами: штатный механизм ядра на macOS отключён (он работает
+    // в общем с другими клиентами OpenVPN пространстве имён и затирает
+    // состояние друг друга), а его собственный путь записи — динамическое
+    // хранилище — на macOS 27 откатывается системой.
     macdns::DnsSettings dnsSettings;
     const bool hasDns = collectDns(capture, dnsSettings);
     capture.reset_dns_options();
@@ -189,18 +184,11 @@ void MacTunAdapter::teardown() noexcept {
         return;
     }
 
-    // Порядок важен. Сначала снимается туннель: в этот момент штатный
-    // механизм ядра (resetdns) удаляет ручные адреса DNS сервиса. Только
-    // после этого DNS восстанавливается — иначе наше восстановление было
-    // бы затёрто сразу же.
+    // Порядок важен: сначала снимается туннель, потом возвращаются
+    // исходные настройки DNS. Никаких действий с чужим состоянием ZAE не
+    // выполняет: служебные ключи «OpenVPNConnectOrig*» принадлежат другим
+    // клиентам OpenVPN, и их удаление сломало бы чужую работу.
     if (impl_->setup) {
-        // Служебные ключи «OpenVPNConnectOrig*» удаляются до снятия
-        // туннеля: без них resetdns ядра счёл бы сохранённым состоянием
-        // служебный маркер и стёр бы ServerAddresses, оставив систему
-        // вовсе без DNS.
-        std::string artifactError;
-        macdns::cleanupUpstreamArtifacts(&artifactError);
-
         std::ostringstream cleanup;
         impl_->setup->destroy(cleanup);
         impl_->setup.reset();
@@ -215,8 +203,9 @@ void MacTunAdapter::teardown() noexcept {
     }
 
     // Последняя страховка: если система всё же осталась без рабочего
-    // DNS (например, штатный механизм ядра успел что-то стереть), адреса
-    // возвращаются немедленно.
+    // DNS, адреса возвращаются немедленно. Проверка выполняется только
+    // тогда, когда ZAE сам менял настройки DNS, и не трогает конфигурацию,
+    // принадлежащую другому клиенту.
     std::string functionalError;
     if (!macdns::ensureFunctional(&functionalError)) {
         std::cerr << "ZaeMacDNS: система осталась без рабочего DNS: " << functionalError << '\n';

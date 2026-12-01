@@ -95,6 +95,10 @@ CI.
 | Механизм DNS на macOS: применение и восстановление | `native/build/macos-arm64/helper/zae-helper --dns-selftest` | ✅ адреса записываются и возвращаются |
 | Механизм DNS: запасные резолверы | `native/build/macos-arm64/helper/zae-helper --dns-fallback-test` | ✅ система разрешает имена при недостижимом первом резолвере |
 | Механизм DNS: устойчивость к потере DNS | `sudo native/build/macos-arm64/helper/zae-helper --dns-damage-test` | ✅ рабочий резолвер возвращается; требует прав root |
+| Владение настройками DNS | `native/build/macos-arm64/helper/zae-helper --dns-ownership` | ✅ видно, чьи адреса стоят в системе: `ours`, `reset`, `foreign` |
+| Отсутствие вмешательства без туннеля | `native/build/macos-arm64/helper/zae-helper --dns-idle-check` | ✅ настройки DNS не меняются, чужие ключи целы |
+| Служебные ключи других клиентов OpenVPN | `printf 'show Setup:/Network/Service/<uuid>/DNS\n' \| scutil \| grep OpenVPNConnectOrig` | ✅ ключи чужих клиентов не удаляются |
+| Запись DNS через динамическое хранилище | `sudo native/build/macos-arm64/helper/zae-helper --dns-store-write 10.8.0.1` | ✅ работает без блокировки SystemConfiguration |
 | Два параллельных туннеля, DNS и восстановление на macOS | `sudo tools/ovpn-test-server/tests/macos-parallel-check.sh` | ⚠️ требует прав root |
 
 Тестовые наборы Kotlin в `commonTest` пока пусты — наполнение относится к M3

@@ -104,6 +104,20 @@ target_compile_definitions(zae_openvpn3_flags INTERFACE
 # поэтому на macOS наше определение остаётся единственным.
 if(APPLE)
     target_compile_definitions(zae_openvpn3_flags INTERFACE USE_TUN_BUILDER)
+
+    # Штатный механизм DNS ядра на macOS (MacDNS) отключается.
+    #
+    # Он работает в общем с другими клиентами OpenVPN пространстве имён
+    # «OpenVPNConnect» и сохраняет исходные адреса DNS в общем словаре
+    # primary-сетевого сервиса. Клиенты затирают состояние друг друга: чужой
+    # сохранённый ключ приводит к тому, что штатный resetdns стирает
+    # ServerAddresses, то есть стирает системный DNS целиком.
+    #
+    # ZAE применяет DNS самостоятельно (native/core/mac_dns.cpp): адреса
+    # пишутся в конфигурацию сетевого сервиса, читаются обратно для проверки
+    # и восстанавливаются при разрыве. Отключение оформлено патчем
+    # native/patches/openvpn3/0001-disable-upstream-mac-dns.patch.
+    target_compile_definitions(zae_openvpn3_flags INTERFACE ZAE_DISABLE_UPSTREAM_MAC_DNS)
 endif()
 
 # Крипто-бэкенд выбирается опциями USE_MBEDTLS / USE_OPENSSL так же, как

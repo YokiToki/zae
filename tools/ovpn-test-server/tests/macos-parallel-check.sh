@@ -141,12 +141,15 @@ if [[ -z "${OTP}" ]]; then
     2>/dev/null || true)
 fi
 
-# --- Конфликтующие VPN-клиенты -----------------------------------------------
+# --- Другие VPN-клиенты ------------------------------------------------------
 
-# OpenVPN Connect (ovpnagent) и другие клиенты используют те же служебные
-# ключи DNS «OpenVPNConnectOrig*», что и штатный механизм ядра. Если такой
-# клиент работает одновременно с ZAE, они спорят за адреса DNS, и система
-# может остаться без работающего резолвера.
+# OpenVPN Connect (ovpnagent) и другие клиенты используют служебные ключи
+# DNS «OpenVPNConnectOrig*». ZAE не должен ни удалять их, ни переписывать:
+# чужая конфигурация принадлежит чужому клиенту.
+#
+# Раньше здесь проверка прерывала выполнение. Теперь это не нужно: ZAE
+# спроектирован так, чтобы не конфликтовать с другими клиентами, и
+# проверка ниже убеждается в этом на живой системе.
 conflicting_clients() {
   pgrep -f 'ovpnagent' >/dev/null 2>&1 && echo "ovpnagent (OpenVPN Connect)"
   pgrep -f 'OpenVPN Connect.app' >/dev/null 2>&1 && echo "OpenVPN Connect"
@@ -156,14 +159,9 @@ conflicting_clients() {
 
 CONFLICTS="$(conflicting_clients)"
 if [[ -n "${CONFLICTS}" ]]; then
-  echo "Предупреждение: обнаружены другие VPN-клиенты:" >&2
+  echo "Замечание: в системе работают другие VPN-клиенты:" >&2
   printf '  %s\n' ${CONFLICTS} >&2
-  echo "Они используют те же служебные ключи DNS, что и ядро OpenVPN 3." >&2
-  if [[ "${ZAE_ALLOW_VPN_CONFLICT:-0}" != "1" ]]; then
-    echo "Закройте их и повторите проверку." >&2
-    echo "Если конфликт неизбежен, запустите с ZAE_ALLOW_VPN_CONFLICT=1." >&2
-    exit 1
-  fi
+  echo "Проверка убедится, что ZAE не вмешивается в их настройки." >&2
 fi
 
 # --- Подготовка профилей ----------------------------------------------------
@@ -224,17 +222,66 @@ for dns_check in --dns-selftest --dns-fallback-test --dns-damage-test; do
   fi
 done
 
-# Служебные ключи штатного механизма ядра не должны оставаться в системе:
-# из-за них resetdns ядра стирает адреса DNS сервиса.
-"${HELPER}" --dns-cleanup > "${LOG_DIR}/dns-cleanup.log" 2>&1 || true
 PRIMARY_SERVICE="$(grep '^primary-service: ' "${LOG_DIR}/dns-before.txt" | sed 's/^primary-service: //')"
-if [[ -n "${PRIMARY_SERVICE}" ]] && \
-   printf 'show Setup:/Network/Service/%s/DNS\n' "${PRIMARY_SERVICE}" | scutil 2>/dev/null \
-     | grep -q 'OpenVPNConnectOrig'; then
-  fail "служебные ключи OpenVPNConnectOrig* остались в настройках DNS"
-  info "см. ${LOG_DIR}/dns-cleanup.log"
+
+# Значения служебных ключей, которые принадлежат другим клиентам OpenVPN.
+# ZAE не должен их менять: это состояние другого приложения.
+foreign_keys_snapshot() {
+  [[ -n "${PRIMARY_SERVICE}" ]] || return 0
+  printf 'show Setup:/Network/Service/%s/DNS\n' "${PRIMARY_SERVICE}" | scutil 2>/dev/null \
+    | awk '
+        /^  [A-Za-z0-9_]*OpenVPNConnectOrig[A-Za-z0-9_]* *:/ {
+            line = $0
+            sub(/^  /, "", line)
+            print line
+            if (index($0, "{") > 0) {
+                inblock = 1
+            }
+            next
+        }
+        inblock && /^  \}/ { print "  }"; inblock = 0; next }
+        inblock { print }
+      '
+}
+
+foreign_keys_snapshot > "${LOG_DIR}/foreign-keys-before.txt"
+
+# --- Проверка отсутствия вмешательства --------------------------------------
+
+# ZAE без запущенного туннеля не должна трогать настройки DNS: иначе она
+# мешала бы другим клиентам OpenVPN и ломала бы их работу.
+echo "Проверка отсутствия вмешательства в чужие настройки"
+
+SETUP_IDLE_BEFORE="$("${HELPER}" --dns-state 2>&1 | grep '^setup-servers: ' | sed 's/^setup-servers: //')"
+"${HELPER}" --dns-idle-check > "${LOG_DIR}/dns-idle.log" 2>&1 || true
+SETUP_IDLE_AFTER="$("${HELPER}" --dns-state 2>&1 | grep '^setup-servers: ' | sed 's/^setup-servers: //')"
+
+if [[ "${SETUP_IDLE_BEFORE}" == "${SETUP_IDLE_AFTER}" ]]; then
+  pass "без туннеля настройки DNS не изменены (${SETUP_IDLE_AFTER:-<пусто>})"
 else
-  pass "служебные ключи OpenVPNConnectOrig* удалены"
+  fail "без туннеля настройки DNS изменены"
+  info "до: ${SETUP_IDLE_BEFORE:-<пусто>}"
+  info "после: ${SETUP_IDLE_AFTER:-<пусто>}"
+fi
+
+# Проверка не должна считать себя владельцем конфигурации: если адреса
+# записаны ZAE, значит, ZAE вмешалась в чужое состояние.
+if grep -q '^ownership: ours' "${LOG_DIR}/dns-idle.log"; then
+  fail "ZAE считает чужие настройки DNS своими"
+  info "см. ${LOG_DIR}/dns-idle.log"
+else
+  pass "ZAE не считает чужие настройки DNS своими ($(grep -m1 '^ownership: ' "${LOG_DIR}/dns-idle.log" | sed 's/^ownership: //'))"
+fi
+
+# Служебные ключи других клиентов должны остаться на месте: их удаление
+# означало бы вмешательство в состояние чужого приложения.
+foreign_keys_snapshot > "${LOG_DIR}/foreign-keys-after-idle.txt"
+if [[ -s "${LOG_DIR}/foreign-keys-before.txt" ]] && \
+   ! diff -q "${LOG_DIR}/foreign-keys-before.txt" "${LOG_DIR}/foreign-keys-after-idle.txt" >/dev/null; then
+  fail "служебные ключи другого клиента OpenVPN изменены"
+  diff "${LOG_DIR}/foreign-keys-before.txt" "${LOG_DIR}/foreign-keys-after-idle.txt" | sed 's/^/       /'
+else
+  pass "служебные ключи другого клиента OpenVPN не тронуты"
 fi
 
 # --- Запуск помощника ------------------------------------------------------
@@ -478,6 +525,18 @@ if dns_works; then
   pass "системный DNS отвечает после аварийного завершения"
 else
   fail "системный DNS не отвечает после аварийного завершения"
+fi
+
+# За весь цикл работы ZAE служебные ключи другого клиента OpenVPN должны
+# остаться нетронутыми: их удаление означало бы, что ZAE вмешалась в
+# состояние чужого приложения.
+foreign_keys_snapshot > "${LOG_DIR}/foreign-keys-after.txt"
+if [[ -s "${LOG_DIR}/foreign-keys-before.txt" ]] && \
+   ! diff -q "${LOG_DIR}/foreign-keys-before.txt" "${LOG_DIR}/foreign-keys-after.txt" >/dev/null; then
+  fail "служебные ключи другого клиента OpenVPN изменены за время работы ZAE"
+  diff "${LOG_DIR}/foreign-keys-before.txt" "${LOG_DIR}/foreign-keys-after.txt" | sed 's/^/       /'
+else
+  pass "служебные ключи другого клиента OpenVPN не тронуты за весь цикл"
 fi
 
 exec 3>&-

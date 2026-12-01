@@ -1,0 +1,35 @@
+diff --git a/openvpn/tun/mac/client/tunsetup.hpp b/openvpn/tun/mac/client/tunsetup.hpp
+index fcb76326..b1f926db 100644
+--- a/openvpn/tun/mac/client/tunsetup.hpp
++++ b/openvpn/tun/mac/client/tunsetup.hpp
+@@ -482,6 +482,22 @@ class Setup : public TunBuilderSetup::Base
+         destroy.add(iface_down);
+ 
+         // configure DNS
++#ifdef ZAE_DISABLE_UPSTREAM_MAC_DNS
++        // ZAE: настройками DNS управляет платформенный адаптер ZAE.
++        //
++        // Штатный механизм ядра (MacDNS) работает в общем с другими
++        // клиентами OpenVPN пространстве имён «OpenVPNConnect» и сохраняет
++        // исходные адреса DNS в общем словаре primary-сетевого сервиса.
++        // Из-за этого клиенты затирают состояние друг друга: чужой
++        // сохранённый ключ приводит к тому, что штатный resetdns стирает
++        // ServerAddresses, то есть стирает системный DNS целиком.
++        //
++        // ZAE применяет DNS самостоятельно (см. native/core/mac_dns.cpp):
++        // адреса пишутся в конфигурацию сетевого сервиса, читаются обратно
++        // для проверки и восстанавливаются при разрыве.
++        if (!pull.dns_options.servers.empty())
++            os << "ZAE: DNS options are handled by the ZAE platform adapter" << std::endl;
++#else
+         {
+             MacDNS::Config::Ptr dns(new MacDNS::Config(pull));
+             MacDNSWatchdog::add_actions(dns,
+@@ -494,6 +510,7 @@ class Setup : public TunBuilderSetup::Base
+                                         create,
+                                         destroy);
+         }
++#endif
+ 
+         if (pull.proxy_auto_config_url.defined())
+             ProxySettings::add_actions<MacProxySettings>(pull, create, destroy);
