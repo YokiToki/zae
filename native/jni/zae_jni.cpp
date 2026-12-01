@@ -418,7 +418,8 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_nativeVersion(JNIEnv* env, jclas
 JNIEXPORT jstring JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclass,
                                                                jstring profileId,
-                                                               jstring config) {
+                                                               jstring config,
+                                                               jint maxAuthAttempts) {
     return guarded(env, [&]() -> jstring {
         const JniChars profile(env, profileId);
         const JniChars configuration(env, config);
@@ -437,6 +438,9 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_createSession(JNIEnv* env, jclas
         // На Android транспортный сокет обязан быть исключён из маршрутизации
         // через сам VPN, иначе соединение с сервером не установится.
         options.requireSocketProtect = true;
+        // Предел числа неудачных попыток аутентификации: после исчерпания
+        // сессия завершается, а не крутится в ожидании нового пароля.
+        options.maxAuthAttempts = maxAuthAttempts > 0 ? maxAuthAttempts : 0;
 
         // Защита транспортных сокетов: ядро вызывает обратный вызов из своего
         // потока, поэтому здесь обращаемся к Kotlin через JNI.

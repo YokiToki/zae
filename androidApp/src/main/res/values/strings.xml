@@ -1,7 +1,11 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ZAE</string>
     <string name="vpn_notification_channel">VPN-соединение</string>
     <string name="vpn_notification_title">VPN подключён</string>
     <string name="vpn_notification_text">Трафик защищён</string>
+    <string name="vpn_notification_connecting">Подключение…</string>
+    <string name="vpn_notification_reconnecting">Восстановление соединения…</string>
+    <string name="vpn_notification_failed">Соединение не установлено</string>
+    <string name="vpn_notification_revoked">Разрешение VPN отозвано</string>
+    <string name="vpn_notification_blocked">Трафик заблокирован: нет соединения</string>
 </resources>

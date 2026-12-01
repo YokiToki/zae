@@ -33,10 +33,12 @@ object ZaeNative {
      *
      * @param profileId идентификатор профиля.
      * @param config текст профиля `.ovpn`.
+     * @param maxAuthAttempts предел числа неудачных попыток ввода пароля.
+     *   Ноль означает без ограничения.
      * @return идентификатор созданной сессии.
      */
     @JvmStatic
-    external fun createSession(profileId: String, config: String): String
+    external fun createSession(profileId: String, config: String, maxAuthAttempts: Int): String
 
     /** Останавливает сессию. */
     @JvmStatic
