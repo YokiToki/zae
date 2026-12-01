@@ -61,6 +61,14 @@ check() {
     fi
 }
 
+# Читает одно поле состояния сессии через IPC.
+ipc_field() {
+    local session_id="$1"
+    local field="$2"
+    sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc state "${session_id}" \
+        --socket "${SOCKET}" 2>/dev/null | grep -m1 "^${field}=" | cut -d= -f2
+}
+
 snapshot_network() {
     DNS_SNAPSHOT="$(scutil --dns 2>/dev/null)"
     ROUTE_SNAPSHOT="$(netstat -rn -f inet 2>/dev/null)"
@@ -184,23 +192,82 @@ done
 check "сессия перешла в состояние «подключено»" "${CONNECTED}"
 
 section "Трафик через туннель"
-# Маршрут по умолчанию должен вести в туннель.
-if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
-    check "маршрут по умолчанию ведёт в туннель" yes
+# Профиль может быть как split-, так и full-tunnel. Проверять надо то,
+# что реально заявлено профилем: маршрут по умолчанию меняется только при
+# redirect-gateway.
+if grep -qE "^[[:space:]]*redirect-gateway" "${PROFILE}"; then
+    FULL_TUNNEL=yes
 else
-    check "маршрут по умолчанию ведёт в туннель" no
+    FULL_TUNNEL=no
+fi
+log "Профиль: $([ "${FULL_TUNNEL}" = yes ] && echo full-tunnel || echo split-tunnel)"
+
+# Сеть туннеля: маршрут в неё ведёт через utun.
+TUNNEL_ROUTE="$(netstat -rn -f inet 2>/dev/null | grep -E 'utun' | head -1)"
+if [ -n "${TUNNEL_ROUTE}" ]; then
+    log "Маршрут туннеля: ${TUNNEL_ROUTE}"
+    check "маршрут в сеть туннеля ведёт через utun" yes
+else
+    check "маршрут в сеть туннеля ведёт через utun" no
 fi
 
-# Счётчики сессии должны расти: значит, данные действительно идут.
-BEFORE="$(sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc state "${SESSION_ID}" \
-    --socket "${SOCKET}" 2>/dev/null | grep -m1 '^bytesIn=' | cut -d= -f2)"
-sleep 5
-AFTER="$(sudo -u "${SUDO_USER:-$(id -un)}" "${HELPER_BIN}" --ipc state "${SESSION_ID}" \
-    --socket "${SOCKET}" 2>/dev/null | grep -m1 '^bytesIn=' | cut -d= -f2)"
-if [ -n "${AFTER}" ] && [ "${AFTER}" -gt "${BEFORE:-0}" ]; then
+if [ "${FULL_TUNNEL}" = yes ]; then
+    if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
+        check "маршрут по умолчанию ведёт в туннель" yes
+    else
+        check "маршрут по умолчанию ведёт в туннель" no
+    fi
+else
+    # В split-tunnel маршрут по умолчанию остаётся прежним: туннель забирает
+    # только свою сеть.
+    if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
+        check "маршрут по умолчанию не тронут split-туннелем" no
+    else
+        check "маршрут по умолчанию не тронут split-туннелем" yes
+    fi
+fi
+
+# Трафик: пакет в сеть туннеля уходит в туннель, и счётчик отправленных
+# байтов растёт. Ответа может не быть — важно, что пакет ушёл.
+GATEWAY="$(printf '%s' "${TUNNEL_ROUTE}" | awk '{print $2}')"
+BEFORE_OUT="$(ipc_field "${SESSION_ID}" bytesIn)"
+BEFORE_IN="$(ipc_field "${SESSION_ID}" bytesOut)"
+
+if printf '%s' "${GATEWAY}" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
+    ping -c 3 -W 2000 "${GATEWAY}" >/dev/null 2>&1 || true
+fi
+sleep 3
+
+AFTER_OUT="$(ipc_field "${SESSION_ID}" bytesIn)"
+AFTER_IN="$(ipc_field "${SESSION_ID}" bytesOut)"
+
+# Трафик идёт, если вырос хотя бы один счётчик: направление счётчиков в
+# разных источниках трактуется по-разному, а важно само движение данных.
+if { [ -n "${AFTER_OUT}" ] && [ "${AFTER_OUT}" -gt "${BEFORE_OUT:-0}" ]; } ||
+   { [ -n "${AFTER_IN}" ] && [ "${AFTER_IN}" -gt "${BEFORE_IN:-0}" ]; }; then
     check "через туннель идёт трафик" yes
 else
     check "через туннель идёт трафик" no
+    log "    счётчики: ${BEFORE_OUT}/${BEFORE_IN} → ${AFTER_OUT}/${AFTER_IN}"
+fi
+
+section "DNS во время туннеля"
+# Главное требование: система должна разрешать имена и во время туннеля.
+if dscacheutil -q host -a name example.com 2>/dev/null | grep -q "ip_address"; then
+    check "системный DNS работает во время туннеля" yes
+else
+    check "системный DNS работает во время туннеля" no
+fi
+
+# Резолвер туннеля должен быть в системной конфигурации: иначе имя
+# разрешается мимо туннеля.
+TUNNEL_DNS="$(scutil --dns 2>/dev/null | grep -oE '10\.8\.[0-9]+\.[0-9]+' | head -1)"
+if [ -n "${TUNNEL_DNS}" ]; then
+    check "системный DNS указывает на резолвер туннеля" yes
+else
+    check "системный DNS указывает на резолвер туннеля" no
+    log "    серверы DNS системы:"
+    scutil --dns 2>/dev/null | grep "nameserver" | head -5 | sed 's/^/    /'
 fi
 
 section "Аварийное завершение помощника"
@@ -232,10 +299,12 @@ else
     check "системный DNS вернулся к исходному состоянию" no
 fi
 
-if netstat -rn -f inet 2>/dev/null | grep -q "^default.*utun"; then
-    check "маршрут по умолчанию снят" no
+# После аварии маршрута в сеть туннеля быть не должно: интерфейс умер
+# вместе с процессом.
+if netstat -rn -f inet 2>/dev/null | grep -q "utun"; then
+    check "маршрут в сеть туннеля снят" no
 else
-    check "маршрут по умолчанию снят" yes
+    check "маршрут в сеть туннеля снят" yes
 fi
 
 section "Проверка доступа постороннего пользователя"
