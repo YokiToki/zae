@@ -65,9 +65,31 @@ compose.desktop {
             // релиза: она попадает в Info.plist приложения.
             macOS {
                 packageBuildVersion = zaeSemver
+
+                // Минимальная версия системы: по умолчанию Compose ставит
+                // 10.13, а приложению нужен macOS 13.0.
+                minimumSystemVersion = "13.0"
             }
             description = "ZAE — OpenVPN client"
             vendor = "YokiToki"
+
+            // Модули runtime собранного приложения.
+            //
+            // Compose определяет состав модулей по зависимостям приложения,
+            // но модуль java.sql в список не попадает: он нужен не на
+            // уровне классов, а на уровне JDBC. Драйвер SQLite (SQLDelight)
+            // работает через JDBC, и без java.sql упакованное приложение
+            // падает при открытии базы с NoClassDefFoundError.
+            modules(
+                "java.base",
+                "java.datatransfer",
+                "java.desktop",
+                "java.logging",
+                "java.prefs",
+                "java.sql",
+                "java.xml",
+                "jdk.crypto.ec",
+            )
         }
     }
 }
