@@ -2,6 +2,7 @@ package io.github.yokitoki.zae.shared.design.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
@@ -11,11 +12,15 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -52,6 +57,21 @@ fun AuthDialog(
     val tokens = zaeTokens()
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val usernameFocus = remember { FocusRequester() }
+    val passwordFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // Поле, которое нужно заполнить, получает фокус сразу, а экранная
+    // клавиатура поднимается: иначе на телевизоре пользователь оказывается
+    // перед пустым диалогом без возможности ввести логин.
+    LaunchedEffect(challenge) {
+        if (challenge.requiresUsername) {
+            usernameFocus.requestFocus()
+        } else {
+            passwordFocus.requestFocus()
+        }
+        keyboard?.show()
+    }
     val usernameLabel = stringResource(Res.string.auth_username)
     val passwordLabel = stringResource(Res.string.auth_password)
     val submitLabel = stringResource(Res.string.auth_submit)
@@ -69,7 +89,9 @@ fun AuthDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
             ) {
                 if (challenge.requiresUsername) {
@@ -78,9 +100,13 @@ fun AuthDialog(
                         onValueChange = { username = it },
                         label = { Text(usernameLabel) },
                         singleLine = true,
+                        modifier = Modifier.focusRequester(usernameFocus),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Text,
                             imeAction = ImeAction.Next,
+                        ),
+                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
+                            onNext = { passwordFocus.requestFocus() },
                         ),
                     )
                 }
@@ -89,6 +115,7 @@ fun AuthDialog(
                     onValueChange = { password = it },
                     label = { Text(passwordLabel) },
                     singleLine = true,
+                    modifier = Modifier.focusRequester(passwordFocus),
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Password,
@@ -134,6 +161,15 @@ fun OtpScreen(
 ) {
     val tokens = zaeTokens()
     var code by remember { mutableStateOf("") }
+    val codeFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // Код вводится с клавиатуры: поле сразу получает фокус, а клавиатура
+    // поднимается.
+    LaunchedEffect(challenge) {
+        codeFocus.requestFocus()
+        keyboard?.show()
+    }
     val codeLabel = stringResource(Res.string.auth_code)
     val confirmLabel = stringResource(Res.string.auth_code_confirm)
     val cancelLabel = stringResource(Res.string.auth_cancel)
@@ -150,7 +186,9 @@ fun OtpScreen(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .imePadding(),
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
             ) {
                 OutlinedTextField(
@@ -160,6 +198,7 @@ fun OtpScreen(
                     },
                     label = { Text(codeLabel) },
                     singleLine = true,
+                    modifier = Modifier.focusRequester(codeFocus),
                     visualTransformation = if (challenge.masked) {
                         PasswordVisualTransformation()
                     } else {

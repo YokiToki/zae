@@ -10,10 +10,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -139,11 +143,16 @@ fun ConnectButton(
         0f
     }
 
+    // Фокус виден явно: на телевизоре это единственный способ понять,
+    // какой элемент выбран, — по наведению там нет курсора.
+    var focused by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .size(tokens.sizes.connectButtonSize)
             .graphicsLayer { translationX = shakeOffset }
             .clip(CircleShape)
+            .onFocusChanged { focused = it.isFocused }
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
@@ -194,6 +203,16 @@ fun ConnectButton(
                     strokeWidth = strokeWidth,
                     inset = inset,
                     arcSize = arcSize,
+                )
+            }
+
+            if (focused) {
+                // Внешнее кольцо фокуса: оно рисуется поверх основного,
+                // чтобы не теряться на однотонной заливке.
+                drawCircle(
+                    color = colors.primary,
+                    radius = size.minDimension / 2f,
+                    style = Stroke(width = strokeWidth * 0.75f),
                 )
             }
         }

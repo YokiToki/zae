@@ -11,8 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.MaterialTheme
@@ -41,15 +46,21 @@ fun ProfileCard(
     val tokens = zaeTokens()
     val shape = RoundedCornerShape(tokens.radii.medium)
 
+    // Фокус виден явно: на телевизоре нет курсора, и выбранный элемент
+    // узнаётся только по обводке.
+    var focused by remember { mutableStateOf(false) }
+    val highlighted = selected || focused
+
     Row(
         modifier = modifier
             .width(tokens.sizes.profileCardWidth)
             .background(tokens.colors.surface, shape)
             .border(
-                width = if (selected) 3.dp else 1.dp,
-                color = if (selected) tokens.colors.primary else tokens.colors.outline,
+                width = if (highlighted) 3.dp else 1.dp,
+                color = if (highlighted) tokens.colors.primary else tokens.colors.outline,
                 shape = shape,
             )
+            .onFocusChanged { focused = it.isFocused }
             .then(
                 if (onClick != null) {
                     Modifier.clickable(onClick = onClick)

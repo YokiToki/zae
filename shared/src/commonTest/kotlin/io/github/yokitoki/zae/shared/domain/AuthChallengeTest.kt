@@ -101,6 +101,22 @@ class AuthChallengeTest {
     }
 
     @Test
+    fun `сервер может потребовать только пароль`() {
+        // Некоторые серверы просят только пароль: логин при этом уже
+        // известен. В такой ситуации поле логина не показывается.
+        val challenge = AuthChallenge.from(
+            prompt = "Введите пароль",
+            wantsUsername = false,
+            wantsPassword = true,
+            isDynamic = false,
+            isStatic = false,
+        )
+
+        assertTrue(challenge is AuthChallenge.UsernamePassword)
+        assertTrue(!challenge.requiresUsername)
+    }
+
+    @Test
     fun `ответ пользователя сериализуется без потери полей`() {
         val credentials = AuthResponse.Credentials(username = "user", password = "secret")
         assertEquals(

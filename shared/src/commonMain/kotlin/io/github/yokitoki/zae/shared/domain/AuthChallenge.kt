@@ -23,15 +23,20 @@ sealed interface AuthChallenge {
     val isDynamic: Boolean
         get() = false
 
-    /** Запрос логина и пароля. */
+    /**
+     * Запрос логина и пароля.
+     *
+     * Некоторые серверы просят только пароль: логин при этом уже известен
+     * из профиля или сохранён. Поэтому требование логина задаётся явно,
+     * а не выводится из самого факта запроса.
+     */
     @Serializable
     data class UsernamePassword(
         override val prompt: String = "Логин и пароль",
         val passwordPrompt: String = "Пароль",
         val rememberUsername: Boolean = false,
-    ) : AuthChallenge {
-        override val requiresUsername: Boolean get() = true
-    }
+        override val requiresUsername: Boolean = true,
+    ) : AuthChallenge
 
     /**
      * Динамический запрос: одноразовый код, приходящий в сообщении сервера.
@@ -74,7 +79,8 @@ sealed interface AuthChallenge {
         ): AuthChallenge = when {
             isDynamic -> DynamicChallenge(prompt = prompt)
             isStatic -> StaticChallenge(prompt = prompt)
-            wantsUsername || wantsPassword -> UsernamePassword(prompt = prompt)
+            wantsUsername || wantsPassword ->
+                UsernamePassword(prompt = prompt, requiresUsername = wantsUsername)
             else -> UsernamePassword(prompt = prompt)
         }
     }
