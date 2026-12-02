@@ -81,6 +81,10 @@ kotlin {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.kotlinx.coroutines.swing)
                 implementation(libs.sqldelight.sqlite.driver)
+                // JmDNS используется только на macOS: библиотека тянет
+                // slf4j и несовместима с Android-сборкой, поэтому она
+                // подключена к desktop-источникам, а не к общим.
+                implementation(libs.jmdns)
             }
         }
         getByName("desktopTest").dependencies {

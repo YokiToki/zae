@@ -7,6 +7,26 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
+    <!--
+        Обнаружение соседних устройств ZAE по mDNS (служба `_zae._tcp`
+        в домене `local.`).
+
+        Android 13 (API 33) и новее: поиск соседних устройств требует
+        разрешения `NEARBY_WIFI_DEVICES`. Флаг `neverForLocation` означает,
+        что приложение не использует Wi-Fi и Bluetooth для вычисления
+        местоположения, поэтому система не требует `ACCESS_FINE_LOCATION`.
+        Разрешение запрашивается во время работы у экрана обнаружения.
+
+        Android 12 (API 32) и ниже: `NEARBY_WIFI_DEVICES` ещё не
+        существует, поэтому mDNS-обнаружение работает через доступ к
+        состоянию Wi-Fi: `ACCESS_WIFI_STATE` и `CHANGE_WIFI_STATE`.
+    -->
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
