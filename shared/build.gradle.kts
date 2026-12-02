@@ -38,7 +38,14 @@ kotlin {
         withHostTest {}
     }
 
-    jvm("desktop")
+    jvm("desktop") {
+        // Версия байт-кода фиксируется явно: без этого класс-файлы
+        // собираются под JDK Gradle-демона, а приложение со своим
+        // toolchain (JDK 17) их не читает.
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_17)
+        }
+    }
 
     sourceSets {
         // Общий код для обеих JVM-платформ: Android TV и macOS.
@@ -52,7 +59,9 @@ kotlin {
             implementation(compose.foundation)
             implementation(compose.material3)
             implementation(compose.ui)
-            implementation(compose.components.resources)
+            // Ресурсы публикуются через `api`: приложения платформ
+            // обращаются к общим строкам по сгенерированному классу.
+            api(compose.components.resources)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.sqldelight.runtime)
@@ -89,6 +98,9 @@ compose.resources {
     // общего модуля.
     packageOfResClass = "io.github.yokitoki.zae.shared.resources"
     generateResClass = org.jetbrains.compose.resources.ResourcesExtension.ResourceClassGeneration.Always
+    // Ресурсы нужны за пределами модуля: приложения платформ обращаются
+    // к общим строкам через сгенерированный класс.
+    publicResClass = true
 }
 
 sqldelight {

@@ -42,6 +42,18 @@ sealed class DomainError(message: String) : Exception(message) {
     class ConnectionRejectedError(
         val detail: String,
     ) : DomainError(detail)
+
+    /**
+     * Привилегированный помощник недоступен.
+     *
+     * Приложение само не меняет маршруты и DNS: все привилегированные
+     * операции выполняет помощник, который общается с ним через
+     * unix-сокет. Если сокет недоступен или помощник не запущен,
+     * подключение невозможно, и об этом нужно сказать пользователю явно.
+     */
+    class HelperUnavailableError(
+        val detail: String = "Привилегированный помощник недоступен",
+    ) : DomainError(detail)
 }
 
 /** Причина, по которой импорт конфигурации отклонён. */

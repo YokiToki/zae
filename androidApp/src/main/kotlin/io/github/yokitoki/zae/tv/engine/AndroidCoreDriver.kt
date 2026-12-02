@@ -6,6 +6,9 @@ import io.github.yokitoki.zae.shared.engine.CoreEvent
 import io.github.yokitoki.zae.shared.engine.TunnelStats
 import io.github.yokitoki.zae.shared.engine.toTunnelState
 import io.github.yokitoki.zae.tv.native.ZaeNative
+import io.github.yokitoki.zae.tv.vpn.RevokeBridge
+import io.github.yokitoki.zae.tv.vpn.SingleTunnelGuard
+import android.util.Log
 
 /**
  * Драйвер ядра поверх нативной библиотеки `libzae.so`.
@@ -16,21 +19,34 @@ import io.github.yokitoki.zae.tv.native.ZaeNative
  * События ядро отдаёт строками вида `kind|state|isDynamic|challenge|
  * message`. Разбор строки вынесен в отдельные функции, чтобы его можно
  * было проверить без нативной библиотеки.
+ *
+ * @param guard реестр единственного системного туннеля: Android разрешает
+ *   приложению держать только один VPN-туннель, поэтому второе подключение
+ *   отклоняется типизированной ошибкой, а работающий туннель не трогается.
  */
-class AndroidCoreDriver : CoreDriver {
+class AndroidCoreDriver(
+    private val guard: SingleTunnelGuard = SingleTunnelGuard.shared,
+) : CoreDriver {
 
     /** Профиль каждой сессии. */
     private val profiles = mutableMapOf<String, String>()
 
     override fun createSession(profileId: String, config: String, maxAuthAttempts: Int): String {
+        // Проверка до обращения к ядру: второй туннель не должен оставить
+        // после себя осиротевшую сессию ядра.
+        guard.requireAvailable()
         val sessionId = ZaeNative.createSession(profileId, config, maxAuthAttempts)
+        guard.acquire(sessionId)
         profiles[sessionId] = profileId
+        Log.i(TAG, "Сессия ядра создана: $sessionId")
         return sessionId
     }
 
     override fun stopSession(sessionId: String) {
         ZaeNative.stopSession(sessionId)
         profiles.remove(sessionId)
+        guard.release(sessionId)
+        Log.i(TAG, "Сессия ядра остановлена: $sessionId")
     }
 
     override fun provideCredentials(sessionId: String, username: String, password: String) {
@@ -43,10 +59,33 @@ class AndroidCoreDriver : CoreDriver {
 
     override fun cancelAuth(sessionId: String) {
         ZaeNative.cancelAuth(sessionId)
+        // Отменённая аутентификация означает, что туннель не поднят:
+        // слот единственного системного туннеля освобождается, иначе
+        // следующее подключение было бы отклонено как второе.
+        guard.release(sessionId)
+        Log.i(TAG, "Аутентификация отменена: $sessionId")
     }
 
-    override fun pollEvents(sessionId: String): List<CoreEvent> =
-        ZaeNative.pollEvents(sessionId).mapNotNull { raw -> parseEvent(raw, sessionId) }
+    override fun pollEvents(sessionId: String): List<CoreEvent> {
+        val events = mutableListOf<CoreEvent>()
+        // Отзыв разрешения VPN приходит системой, а общее состояние сессии
+        // живёт в общем коде. Мост отдаёт причину отзыва событием ошибки:
+        // общий движок переводит сессию в состояние «ошибка» с этой
+        // причиной.
+        RevokeBridge.takeFailure(sessionId)?.let { reason ->
+            events += CoreEvent.Failure(reason)
+        }
+        events += ZaeNative.pollEvents(sessionId).mapNotNull { raw -> parseEvent(raw, sessionId) }
+
+        // Сессия, которая больше не держит туннель, освобождает слот:
+        // иначе после неудачного подключения следующее подключение было бы
+        // отклонено как второе, хотя туннеля уже нет.
+        val nativeState = ZaeNative.sessionState(sessionId)
+        if (nativeState == STATE_DISCONNECTED || nativeState == STATE_ERROR) {
+            guard.release(sessionId)
+        }
+        return events
+    }
 
     override fun droppedEvents(sessionId: String): Long = ZaeNative.droppedEvents(sessionId)
 
@@ -108,6 +147,15 @@ class AndroidCoreDriver : CoreDriver {
     }
 
     private companion object {
+        /** Тег журнала драйвера. */
+        const val TAG = "ZaeCore"
+
+        /** Нативное состояние «сессия отключена». */
+        const val STATE_DISCONNECTED = 0
+
+        /** Нативное состояние «ошибка сессии». */
+        const val STATE_ERROR = 4
+
         /** Событие «состояние изменилось». */
         const val KIND_STATE_CHANGED = 0
 

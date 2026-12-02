@@ -149,7 +149,14 @@ class ZaeVpnService : VpnService() {
         val pass = intent.getStringExtra(EXTRA_PASS)
         val response = intent.getStringExtra(EXTRA_RESPONSE)
 
-        val id = startTunnel("e2e", config, user, pass, response)
+        val id = try {
+            startTunnel("e2e", config, user, pass, response)
+        } catch (error: SingleSystemTunnelError) {
+            // Второе подключение отклонено: работающий туннель не трогаем.
+            Log.w(TAG, "Подключение отклонено: ${error.message}")
+            VpnState.update(VpnState.Phase.Failed, error.message)
+            return
+        }
         if (id == null) {
             Log.e(TAG, "Не удалось запустить сессию")
             return
@@ -378,13 +385,24 @@ class ZaeVpnService : VpnService() {
 
         Log.i(TAG, "Переподключение: $reason")
 
-        val id = startTunnel(
-            currentProfileId ?: "e2e",
-            config,
-            currentUser,
-            currentPass,
-            currentResponse,
-        )
+        // Прежняя сессия уже не работает, поэтому её слот освобождается:
+        // переподключение — это замена своей сессии, а не второй туннель.
+        stopSession()
+
+        val id = try {
+            startTunnel(
+                currentProfileId ?: "e2e",
+                config,
+                currentUser,
+                currentPass,
+                currentResponse,
+            )
+        } catch (error: SingleSystemTunnelError) {
+            // Переподключение отклонено: значит, туннель уже поднят.
+            Log.w(TAG, "Переподключение отклонено: ${error.message}")
+            scheduleReconnect("системный туннель уже работает")
+            return
+        }
         if (id == null) {
             scheduleReconnect("не удалось запустить сессию")
         }
@@ -450,13 +468,40 @@ class ZaeVpnService : VpnService() {
         // Пользователь или система отозвали разрешение VPN: сессию нужно
         // закрыть, иначе транспорт останется в туннеле.
         Log.i(TAG, "Разрешение VPN отозвано")
+
+        // Идентификаторы сессий запоминаются до остановки: stopSession()
+        // обнуляет поле сессии сервиса.
+        val serviceSession = sessionId
+        // Туннель мог быть поднят не сервисом, а драйвером ядра: тогда
+        // сессия в сервисе не записана, но остановить её нужно.
+        val activeSession = SingleTunnelGuard.shared.activeSessionId
+
         currentConfig = null
         handler.removeCallbacksAndMessages(null)
         reconnectScheduled = false
+
+        // Причину отзыва фиксируют до остановки сессий: мост отдаёт её
+        // драйверу ядра событием ошибки, и общий движок переводит сессию в
+        // состояние «ошибка». Если остановить сессию раньше, движок может
+        // успеть убрать её и не увидеть причину.
+        val reason = getString(R.string.tv_error_vpn_revoked)
+        val revokedSession = activeSession ?: serviceSession
+        if (revokedSession != null) {
+            RevokeBridge.notifyRevoked(revokedSession, reason)
+        }
+
         stopSession()
+
+        if (activeSession != null && activeSession != serviceSession) {
+            Log.i(TAG, "Останавливается сессия $activeSession, поднятая драйвером ядра")
+            ZaeNative.stopSession(activeSession)
+            SingleTunnelGuard.shared.release(activeSession)
+        }
+
         releaseKillSwitch()
+
         updateNotification(VpnState.Phase.Revoked)
-        VpnState.update(VpnState.Phase.Revoked, "Разрешение VPN отозвано")
+        VpnState.update(VpnState.Phase.Revoked, reason)
         super.onRevoke()
     }
 
@@ -482,6 +527,10 @@ class ZaeVpnService : VpnService() {
      * Тун-интерфейс создаёт ядро: после разбора push-опций оно обращается к
      * сервису через [TunnelFactory] и получает готовый дескриптор.
      *
+     * Android разрешает приложению держать один системный туннель, поэтому
+     * второе подключение отклоняется: работающий туннель при этом не
+     * трогается и продолжает работать.
+     *
      * @param profileId идентификатор профиля.
      * @param config текст профиля `.ovpn`.
      * @param user логин для переподключения.
@@ -489,6 +538,7 @@ class ZaeVpnService : VpnService() {
      * @param response ответ на challenge для переподключения.
      * @return идентификатор созданной сессии либо null, если сессию не удалось
      *   запустить.
+     * @throws SingleSystemTunnelError если системный туннель уже работает.
      */
     fun startTunnel(
         profileId: String,
@@ -497,7 +547,10 @@ class ZaeVpnService : VpnService() {
         pass: String? = null,
         response: String? = null,
     ): String? {
-        stopSession()
+        // Проверка единственного туннеля: раньше сервис перед стартом
+        // останавливал прежнюю сессию, и второе подключение молча заменяло
+        // собой первое. Теперь второе подключение отклоняется.
+        SingleTunnelGuard.shared.requireAvailable()
 
         // Пакет должен быть «подготовлен» системой: без этого establish()
         // возвращает null, даже если разрешение на VPN выдано.
@@ -516,6 +569,7 @@ class ZaeVpnService : VpnService() {
 
         val id = ZaeNative.createSession(profileId, config, MAX_AUTH_ATTEMPTS)
         sessionId = id
+        SingleTunnelGuard.shared.acquire(id)
 
         if (!user.isNullOrBlank()) {
             ZaeNative.provideCredentials(id, user, pass.orEmpty())
@@ -772,6 +826,9 @@ class ZaeVpnService : VpnService() {
         logThread?.interrupt()
         logThread = null
         ZaeNative.stopSession(id)
+        // Слот единственного системного туннеля освобождается: иначе
+        // следующее подключение было бы отклонено как второе.
+        SingleTunnelGuard.shared.release(id)
     }
 
     /**

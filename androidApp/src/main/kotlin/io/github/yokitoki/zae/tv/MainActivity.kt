@@ -1,6 +1,7 @@
 package io.github.yokitoki.zae.tv
 
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.remember
@@ -10,8 +11,9 @@ import io.github.yokitoki.zae.shared.design.ZaeTheme
 import io.github.yokitoki.zae.shared.design.tvZaeTokens
 import io.github.yokitoki.zae.shared.db.ZaeDatabase
 import io.github.yokitoki.zae.shared.ovpn.FileProfileStorage
-import io.github.yokitoki.zae.shared.ui.screens.ZaeHomeScreen
+import io.github.yokitoki.zae.tv.ui.TvApp
 import io.github.yokitoki.zae.tv.engine.AndroidCoreDriver
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,12 +22,23 @@ import java.io.File
 /**
  * Точка входа приложения на Android TV.
  *
- * Экран общий (модуль `shared`): платформенная часть отвечает только за
- * создание ядра, хранилища и раскладку.
+ * Экран телевизорный и живёт в платформенном модуле: у него свои правила
+ * навигации, свой фокус и своя экранная клавиатура. Общий код отдаёт
+ * приложению состояние и правила подключения, платформенный — способ
+ * показать их на телевизоре.
  */
 class MainActivity : ComponentActivity() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(
+        SupervisorJob() +
+            Dispatchers.Default +
+            // Ошибки фоновых задач не должны ронять приложение: например,
+            // второе подключение отклоняется типизированной ошибкой, и
+            // пользователь должен увидеть сообщение, а не падение.
+            CoroutineExceptionHandler { _, error ->
+                Log.e(TAG, "Ошибка в фоновой задаче: ${error.message}", error)
+            },
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,13 +52,19 @@ class MainActivity : ComponentActivity() {
             driver = AndroidCoreDriver(),
             scope = scope,
         )
+        ZaeAppHolder.set(container)
 
         setContent {
             ZaeTvTheme {
                 ZaeTheme(tokens = remember { tvZaeTokens() }) {
-                    ZaeHomeScreen(container = container)
+                    TvApp(container = container)
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Тег журнала приложения. */
+        const val TAG = "ZaeTv"
     }
 }

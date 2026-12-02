@@ -103,6 +103,12 @@ class ConnectionStateHolder(
                 engine.connect(profile, config)
             } catch (error: DomainError) {
                 _errorMessage.value = error.message
+            } catch (error: Throwable) {
+                // Платформенный слой может сообщить о проблеме иначе, чем
+                // домен: например, недоступен привилегированный помощник.
+                // Пользователь должен видеть причину, а не молчаливый сбой.
+                _errorMessage.value = error.message
+                    ?: "Не удалось подключиться: ${error::class.simpleName}"
             } finally {
                 _isBusy.value = false
             }

@@ -9,6 +9,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application>
+        <activity
+            android:name=".debug.ZaeAuthPreviewActivity"
+            android:exported="true"
+            android:label="Проверка клавиатуры" />
+
         <receiver
             android:name=".debug.ZaeDebugReceiver"
             android:exported="true">
@@ -16,6 +21,7 @@
                 <action android:name="io.github.yokitoki.zae.tv.CONNECT" />
                 <action android:name="io.github.yokitoki.zae.tv.DISCONNECT" />
                 <action android:name="io.github.yokitoki.zae.tv.REVOKE" />
+                <action android:name="io.github.yokitoki.zae.tv.IMPORT" />
             </intent-filter>
         </receiver>
     </application>

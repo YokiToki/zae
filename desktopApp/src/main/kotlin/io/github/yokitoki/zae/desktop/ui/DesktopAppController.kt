@@ -1,0 +1,223 @@
+package io.github.yokitoki.zae.desktop.ui
+
+import io.github.yokitoki.zae.shared.app.ZaeAppContainer
+import io.github.yokitoki.zae.shared.domain.Profile
+import io.github.yokitoki.zae.shared.domain.ProfileId
+import io.github.yokitoki.zae.shared.engine.SessionId
+import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.ui.state.ProfilesScreenState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * Состояние выбора в интерфейсе macOS.
+ *
+ * @property selectedProfileId выбранный профиль.
+ * @property selectedSessionId выбранный туннель: он считается активным
+ *   в подробной панели.
+ */
+data class DesktopUiState(
+    val selectedProfileId: ProfileId? = null,
+    val selectedSessionId: SessionId? = null,
+)
+
+/**
+ * Контроллер настольного интерфейса macOS.
+ *
+ * Общий `:shared` описывает один активный туннель, а на macOS туннелей
+ * может быть несколько: один полный и несколько раздельных. Контроллер
+ * держит выбор пользователя (профиль и активный туннель) и выполняет
+ * действия над сессиями.
+ *
+ * Все состояния публикуются через [StateFlow]: контроллер вызывается и из
+ * интерфейса Compose, и из меню в menu bar (с другого потока), поэтому
+ * изменяемое состояние не хранится в snapshot-состоянии Compose.
+ *
+ * @param container сборка общего кода приложения.
+ * @param scope область корутин приложения.
+ */
+class DesktopAppController(
+    private val container: ZaeAppContainer,
+    private val scope: CoroutineScope,
+) {
+
+    /** Сессии туннелей: источник состояния списка. */
+    val sessions: StateFlow<List<TunnelSession>> = container.connectionHolder.sessions
+
+    /** Профили и выбранный профиль. */
+    val profilesState: StateFlow<ProfilesScreenState> = container.profilesHolder.state
+
+    /** Текст последней ошибки (в том числе об отказе второго full-tunnel). */
+    val errorMessage: StateFlow<String?> = container.connectionHolder.errorMessage
+
+    private val _uiState = MutableStateFlow(DesktopUiState())
+
+    /** Состояние выбора пользователя. */
+    val uiState: StateFlow<DesktopUiState> = _uiState.asStateFlow()
+
+    /**
+     * Выбирает профиль.
+     *
+     * @param profileId идентификатор профиля; `null` снимает выбор.
+     */
+    fun selectProfile(profileId: ProfileId?) {
+        _uiState.value = _uiState.value.copy(selectedProfileId = profileId)
+    }
+
+    /**
+     * Выбирает активный туннель.
+     *
+     * @param sessionId идентификатор сессии; `null` снимает выбор.
+     */
+    fun selectSession(sessionId: SessionId?) {
+        _uiState.value = _uiState.value.copy(selectedSessionId = sessionId)
+    }
+
+    /**
+     * Возвращает туннель, показанный в подробной панели.
+     *
+     * Приоритет у выбранного пользователем туннеля, затем у первого
+     * работающего, затем у первого известного.
+     */
+    fun activeSession(
+        sessions: List<TunnelSession> = this.sessions.value,
+        uiState: DesktopUiState = _uiState.value,
+    ): TunnelSession? = selectActiveSession(sessions, uiState.selectedSessionId)
+
+    /**
+     * Возвращает профиль активного туннеля.
+     */
+    fun activeProfile(
+        sessions: List<TunnelSession> = this.sessions.value,
+        uiState: DesktopUiState = _uiState.value,
+        profiles: ProfilesScreenState = profilesState.value,
+    ): Profile? {
+        val session = activeSession(sessions, uiState) ?: return selectedProfile(profiles)
+        return profiles.profiles.firstOrNull { it.id == session.profileId }
+            ?: selectedProfile(profiles)
+    }
+
+    /**
+     * Возвращает выбранный профиль.
+     */
+    fun selectedProfile(profiles: ProfilesScreenState = profilesState.value): Profile? =
+        resolveProfile(profiles.profiles, _uiState.value.selectedProfileId)
+
+    /**
+     * Перечитывает список профилей из хранилища.
+     */
+    fun refreshProfiles() {
+        container.profilesHolder.refresh()
+    }
+
+    /**
+     * Подключает профиль.
+     *
+     * Проверка «не более одного полного туннеля» выполняется доменом:
+     * при отказе она попадает в текст ошибки, а работающие туннели не
+     * затрагиваются.
+     *
+     * @param profile профиль подключения.
+     */
+    fun connect(profile: Profile) {
+        selectProfile(profile.id)
+        container.connectionHolder.connect(profile)
+    }
+
+    /**
+     * Отключает указанную сессию.
+     *
+     * @param sessionId идентификатор сессии.
+     */
+    fun disconnect(sessionId: SessionId) {
+        scope.launch {
+            runCatching { container.engine.disconnect(sessionId) }
+        }
+        if (_uiState.value.selectedSessionId == sessionId) {
+            _uiState.value = _uiState.value.copy(selectedSessionId = null)
+        }
+    }
+
+    /**
+     * Возвращает имя профиля по идентификатору.
+     *
+     * @param profileId идентификатор профиля.
+     * @return имя профиля либо `null`, если профиль неизвестен.
+     */
+    fun profileNameOf(profileId: ProfileId): String? =
+        profilesState.value.profiles.firstOrNull { it.id == profileId }?.name
+
+    /**
+     * Отключает все туннели и ждёт завершения.
+     *
+     * Используется при выходе из приложения: туннели должны быть
+     * остановлены до того, как процесс приложения исчезнет.
+     */
+    suspend fun disconnectAllNow() {
+        shutdownOrder(sessions.value).forEach { session ->
+            runCatching { container.engine.disconnect(session.id) }
+        }
+        _uiState.value = _uiState.value.copy(selectedSessionId = null)
+    }
+
+    /**
+     * Отключает все туннели в безопасном порядке: сначала раздельные,
+     * затем полный. Так маршруты и DNS не остаются без владельца.
+     */
+    fun disconnectAll() {
+        val ordered = shutdownOrder(sessions.value)
+        scope.launch {
+            ordered.forEach { session ->
+                runCatching { container.engine.disconnect(session.id) }
+            }
+        }
+        _uiState.value = _uiState.value.copy(selectedSessionId = null)
+    }
+
+    /**
+     * Переключает основное действие: подключение или отключение.
+     *
+     * Поведение совпадает с нажатием кнопки мышью: если туннель работает,
+     * он отключается, иначе подключается выбранный профиль.
+     */
+    fun toggleConnection() {
+        val busy = sessions.value.firstOrNull { it.isOccupyingSlot }
+        if (busy != null) {
+            disconnect(busy.id)
+            return
+        }
+        val profile = selectedProfile() ?: return
+        connect(profile)
+    }
+
+    /**
+     * Приводит выбор в соответствие с текущим списком сессий.
+     *
+     * Вызван после подключения и отключения: если выбранный туннель исчез,
+     * активным становится первый работающий.
+     *
+     * @param sessions текущие сессии.
+     */
+    fun syncSelection(sessions: List<TunnelSession> = this.sessions.value) {
+        val current = _uiState.value
+        val sessionAlive = sessions.any { it.id == current.selectedSessionId }
+        if (sessionAlive) {
+            return
+        }
+        val fallback = sessions.firstOrNull { it.state.isActive }?.id
+        _uiState.value = current.copy(selectedSessionId = fallback)
+    }
+
+    /**
+     * Возвращает порядок отключения: раздельные туннели идут первыми.
+     *
+     * Профиль, которого нет в списке, считается полным: такой туннель
+     * отключается последним, чтобы не оставить маршруты без раздельного
+     * владельца.
+     */
+    private fun shutdownOrder(sessions: List<TunnelSession>): List<TunnelSession> =
+        shutdownOrder(sessions, profilesState.value.profiles)
+}

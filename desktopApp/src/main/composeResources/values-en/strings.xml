@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_app_title">ZAE</string>
+    <string name="desktop_tray_tooltip_disconnected">ZAE — disconnected</string>
+    <string name="desktop_tray_tooltip_connected">ZAE — connected: %1$s</string>
+    <string name="desktop_tray_tooltip_connecting">ZAE — connecting</string>
+    <string name="desktop_tray_tooltip_error">ZAE — connection error</string>
+    <string name="desktop_tray_connect">Connect</string>
+    <string name="desktop_tray_disconnect">Disconnect</string>
+    <string name="desktop_tray_show_window">Show window</string>
+    <string name="desktop_tray_quit">Quit ZAE</string>
+    <string name="desktop_section_profiles">Profiles</string>
+    <string name="desktop_section_tunnels">Active tunnels</string>
+    <string name="desktop_section_empty_tunnels">No tunnels yet</string>
+    <string name="desktop_section_empty_profiles">No profiles yet</string>
+    <string name="desktop_action_connect">Connect</string>
+    <string name="desktop_action_disconnect">Disconnect</string>
+    <string name="desktop_action_disconnect_all">Disconnect all</string>
+    <string name="desktop_action_hide_window">Hide window</string>
+    <string name="desktop_action_quit">Quit</string>
+    <string name="desktop_action_refresh">Refresh</string>
+    <string name="desktop_tooltip_connect">Connect or disconnect the selected profile (Cmd/Ctrl+Shift+C)</string>
+    <string name="desktop_tooltip_disconnect_all">Disconnect all tunnels (Cmd/Ctrl+Shift+D)</string>
+    <string name="desktop_tooltip_hide_window">Hide the window, keep ZAE in the menu bar (Cmd/Ctrl+W)</string>
+    <string name="desktop_tooltip_quit">Disconnect tunnels and quit ZAE</string>
+    <string name="desktop_tooltip_refresh">Reload the profile list</string>
+    <string name="desktop_tooltip_disconnect_session">Disconnect this tunnel</string>
+    <string name="desktop_tooltip_profile_connect">Connect this profile</string>
+    <string name="desktop_label_active">Active</string>
+    <string name="desktop_label_full_tunnel">Full</string>
+    <string name="desktop_label_split_tunnel">Split</string>
+    <string name="desktop_label_no_traffic">no traffic</string>
+    <string name="desktop_state_idle">Disconnected</string>
+    <string name="desktop_state_connecting">Connecting</string>
+    <string name="desktop_state_authenticating">Waiting for input</string>
+    <string name="desktop_state_connected">Connected</string>
+    <string name="desktop_state_disconnecting">Disconnecting</string>
+    <string name="desktop_state_error">Error</string>
+    <string name="desktop_diagnostics_interface">Tunnel interface</string>
+    <string name="desktop_diagnostics_mtu">MTU</string>
+    <string name="desktop_diagnostics_dns">DNS</string>
+    <string name="desktop_tooltip_disconnect">Disconnect the active tunnel (Cmd/Ctrl+Shift+C)</string>
+</resources>

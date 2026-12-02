@@ -13,14 +13,25 @@ dependencies {
     implementation(compose.foundation)
     implementation(compose.material3)
     implementation(compose.ui)
+    // Локальные ресурсы desktopApp: строки macOS-интерфейса, которых нет
+    // в общих ресурсах :shared.
+    implementation(compose.components.resources)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.swing)
     // Драйвер SQLite для локальной базы метаданных профилей.
     implementation(libs.sqldelight.sqlite.driver)
+    testImplementation(kotlin("test"))
 }
 
 kotlin {
     jvmToolchain(17)
+}
+
+compose.resources {
+    // Пакет локальных ресурсов macOS-модуля: общие ресурсы :shared не
+    // меняются, недостающие строки живут здесь.
+    packageOfResClass = "io.github.yokitoki.zae.desktop.resources"
+    generateResClass = org.jetbrains.compose.resources.ResourcesExtension.ResourceClassGeneration.Always
 }
 
 compose.desktop {

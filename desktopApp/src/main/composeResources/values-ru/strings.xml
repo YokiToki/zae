@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desktop_app_title">ZAE</string>
+    <string name="desktop_tray_tooltip_disconnected">ZAE — не подключено</string>
+    <string name="desktop_tray_tooltip_connected">ZAE — подключено: %1$s</string>
+    <string name="desktop_tray_tooltip_connecting">ZAE — подключение</string>
+    <string name="desktop_tray_tooltip_error">ZAE — ошибка соединения</string>
+    <string name="desktop_tray_connect">Подключить</string>
+    <string name="desktop_tray_disconnect">Отключить</string>
+    <string name="desktop_tray_show_window">Показать окно</string>
+    <string name="desktop_tray_quit">Выйти из ZAE</string>
+    <string name="desktop_section_profiles">Профили</string>
+    <string name="desktop_section_tunnels">Активные туннели</string>
+    <string name="desktop_section_empty_tunnels">Туннелей пока нет</string>
+    <string name="desktop_section_empty_profiles">Профилей пока нет</string>
+    <string name="desktop_action_connect">Подключить</string>
+    <string name="desktop_action_disconnect">Отключить</string>
+    <string name="desktop_action_disconnect_all">Отключить все</string>
+    <string name="desktop_action_hide_window">Скрыть окно</string>
+    <string name="desktop_action_quit">Выйти</string>
+    <string name="desktop_action_refresh">Обновить</string>
+    <string name="desktop_tooltip_connect">Подключить или отключить выбранный профиль (Cmd/Ctrl+Shift+C)</string>
+    <string name="desktop_tooltip_disconnect_all">Отключить все туннели (Cmd/Ctrl+Shift+D)</string>
+    <string name="desktop_tooltip_hide_window">Скрыть окно, оставить ZAE в menu bar (Cmd/Ctrl+W)</string>
+    <string name="desktop_tooltip_quit">Отключить туннели и выйти из ZAE</string>
+    <string name="desktop_tooltip_refresh">Перечитать список профилей</string>
+    <string name="desktop_tooltip_disconnect_session">Отключить этот туннель</string>
+    <string name="desktop_tooltip_profile_connect">Подключить этот профиль</string>
+    <string name="desktop_label_active">Активный</string>
+    <string name="desktop_label_full_tunnel">Полный</string>
+    <string name="desktop_label_split_tunnel">Раздельный</string>
+    <string name="desktop_label_no_traffic">без трафика</string>
+    <string name="desktop_state_idle">Не подключено</string>
+    <string name="desktop_state_connecting">Подключение</string>
+    <string name="desktop_state_authenticating">Ожидает ввода</string>
+    <string name="desktop_state_connected">Подключено</string>
+    <string name="desktop_state_disconnecting">Отключение</string>
+    <string name="desktop_state_error">Ошибка</string>
+    <string name="desktop_diagnostics_interface">Интерфейс туннеля</string>
+    <string name="desktop_diagnostics_mtu">MTU</string>
+    <string name="desktop_diagnostics_dns">DNS</string>
+    <string name="desktop_tooltip_disconnect">Отключить активный туннель (Cmd/Ctrl+Shift+C)</string>
+</resources>

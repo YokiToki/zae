@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Base64
 import android.util.Log
+import io.github.yokitoki.zae.tv.ZaeAppHolder
 import io.github.yokitoki.zae.tv.vpn.ZaeVpnService
 import java.io.File
 
@@ -65,6 +66,28 @@ class ZaeDebugReceiver : BroadcastReceiver() {
                 }
             }
 
+            ACTION_IMPORT -> {
+                // Импорт профиля в список: на телевизоре нет файлового
+                // диалога, поэтому конфигурация передаётся прямо в
+                // broadcast. Импорт идёт через общий импортёр, чтобы
+                // профиль появился в интерфейсе так же, как при обычном
+                // импорте.
+                val inline = intent.getStringExtra(EXTRA_CONFIG_BASE64)
+                if (inline.isNullOrBlank()) {
+                    Log.w(TAG, "Для импорта нужен профиль в base64")
+                } else {
+                    val content = String(Base64.decode(inline, Base64.DEFAULT))
+                    val name = intent.getStringExtra(EXTRA_NAME) ?: "profile"
+                    val container = ZaeAppHolder.container
+                    if (container == null) {
+                        Log.w(TAG, "Приложение не запущено — импорт невозможен")
+                    } else {
+                        container.profilesHolder.importProfile(name, content)
+                        Log.i(TAG, "Профиль $name отправлен на импорт")
+                    }
+                }
+            }
+
             else -> Log.w(TAG, "Неизвестное действие: ${intent.action}")
         }
     }
@@ -75,7 +98,13 @@ class ZaeDebugReceiver : BroadcastReceiver() {
         /** Действие: вызвать системный колбэк отзыва разрешения VPN. */
         const val ACTION_REVOKE = "io.github.yokitoki.zae.tv.REVOKE"
 
+        /** Действие: импортировать профиль в список. */
+        const val ACTION_IMPORT = "io.github.yokitoki.zae.tv.IMPORT"
+
         /** Профиль в base64 — передаётся, когда файл недоступен приложению. */
         const val EXTRA_CONFIG_BASE64 = "configBase64"
+
+        /** Имя импортируемого профиля. */
+        const val EXTRA_NAME = "name"
     }
 }

@@ -16,6 +16,13 @@ dependencies {
     implementation(libs.androidx.tv.foundation)
     // Драйвер SQLite для локальной базы метаданных профилей.
     implementation(libs.sqldelight.android.driver)
+    // Модульные тесты платформенного слоя: правила VPN-сервиса проверяются
+    // без устройства и без ядра.
+    testImplementation(libs.junit)
+    testImplementation(kotlin("test"))
+    // Вариант kotlin-test для JUnit: он даёт аннотацию @Test и
+    // проверки в стиле kotlin.test.
+    testImplementation(kotlin("test-junit"))
 }
 
 android {

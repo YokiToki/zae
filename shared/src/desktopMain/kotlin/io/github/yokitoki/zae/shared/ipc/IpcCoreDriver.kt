@@ -1,5 +1,6 @@
 package io.github.yokitoki.zae.shared.ipc
 
+import io.github.yokitoki.zae.shared.domain.DomainError
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.engine.CoreDriver
 import io.github.yokitoki.zae.shared.engine.CoreEvent
@@ -47,15 +48,18 @@ class IpcCoreDriver(
                 IpcField(IpcFieldId.PROFILE_ID, profileId.encodeToByteArray()),
                 IpcField(IpcFieldId.CONFIG, config.encodeToByteArray()),
             ),
-        ) ?: error("Помощник недоступен")
+        ) ?: throw DomainError.HelperUnavailableError()
 
-        val status = response.uint32(IpcFieldId.STATUS) ?: error("Помощник не вернул статус")
+        val status = response.uint32(IpcFieldId.STATUS)
+            ?: throw DomainError.HelperUnavailableError("Помощник не вернул статус запроса")
         if (status != 0L) {
-            error(response.string(IpcFieldId.MESSAGE) ?: "Помощник отклонил подключение")
+            throw DomainError.ConnectionRejectedError(
+                response.string(IpcFieldId.MESSAGE) ?: "Помощник отклонил подключение",
+            )
         }
 
         val sessionId = response.string(IpcFieldId.SESSION_ID)
-            ?: error("Помощник не вернул идентификатор сессии")
+            ?: throw DomainError.HelperUnavailableError("Помощник не вернул идентификатор сессии")
 
         profiles[sessionId] = profileId
         lastStates[sessionId] = TunnelState.CONNECTING
