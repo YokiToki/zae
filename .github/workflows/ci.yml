@@ -131,8 +131,13 @@ jobs:
           if-no-files-found: ignore
 
   native-macos:
-    name: Нативный слой (macOS arm64)
+    name: Нативный слой (macOS arm64, санитайзеры и стресс-тест)
     runs-on: macos-15
+    # Обычная сборка и сборка под санитайзерами объединены в один job:
+    # пул macos-15 даёт три раннера одновременно, а запросов на macOS было
+    # четыре. Лишний job ждал раннер пятнадцать минут и был отменён.
+    # Сборки используют разные каталоги (native/build/macos-arm64 и
+    # native/build/sanitizers) и друг другу не мешают.
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -159,19 +164,6 @@ jobs:
         run: |
           native/build/macos-arm64/helper/zae-helper --version
           native/build/macos-arm64/helper/zae-helper --allowed-directives
-
-  native-sanitizers:
-    name: Нативный слой (санитайзеры и стресс-тест)
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          submodules: recursive
-
-      - name: CMake
-        run: |
-          brew install cmake ninja
-          cmake --version
 
       # Пресет sanitizers собирает нативный слой с AddressSanitizer и
       # UndefinedBehaviorSanitizer. Он использует отдельный каталог сборки
@@ -241,11 +233,11 @@ jobs:
 
   macos-package:
     name: Пакет macOS (DMG)
-    # Раннер macos-26, а не macos-15: в пуле macos-15 одновременно
-    # запускаются ещё три job'а, и лишний в очереди отменяется по
-    # таймауту ожидания раннера. Разведение по пулам снимает contention и
-    # заодно проверяет пакет на свежей macOS.
-    runs-on: macos-26
+    # Раннер macos-15: пул выдаёт три раннера одновременно, и после
+    # объединения нативных job'ов запросов на macOS ровно три. Пул
+    # macos-26 оказался нестабильным: джоб там ждал раннер пятнадцать
+    # минут и был отменён.
+    runs-on: macos-15
     # Сборка DMG без проверки упаковки пропускала дефекты, из-за которых
     # приложение падало при запуске: в runtime пакета не было модуля
     # java.sql, нужного драйверу SQLite. Джоб собирает пакет так же, как
