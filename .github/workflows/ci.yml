@@ -130,23 +130,34 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  macos-package:
+    name: Пакет macOS (DMG)
+    # Раннер macos-15-intel: это отдельный пул машин, поэтому насыщение
+    # пула arm64 не отменяет эту проверку. Пул macos-15 в час пиковой
+    # нагрузки не выдавал раннеры вовсе: job ждал пятнадцать минут и был
+    # отменён. Нативный слой собирается только под arm64, а пакет
+    # приложения — обычная JVM-программа, поэтому его состав и запуск
+    # проверяются на Intel без потери смысла проверок.
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
+
       # Сборка и проверка пакета macOS.
-      #
-      # Проверки идут внутри job'а Gradle, а не отдельным job'ом: пул
-      # macos-15 выдаёт два-три раннера одновременно, и отдельный запрос
-      # на macOS ждал раннер пятнадцать минут, после чего его отменяли.
-      # Два запроса (этот job и сборка нативного слоя) укладываются в
-      # доступность пула.
       #
       # Проверяется сам пакет, а не исходники: дефект с отсутствующим
       # модулем java.sql прошёл мимо сборочных тестов и был найден только
       # при запуске готового приложения.
       - name: Сборка DMG
-        if: runner.os == 'macOS'
         run: ./gradlew :desktopApp:packageDmg --stacktrace
 
       - name: Проверка состава пакета
-        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           APP=desktopApp/build/compose/binaries/main/app/ZAE.app
@@ -181,7 +192,6 @@ jobs:
       # Приложение должно запускаться: именно этот шаг ловит нехватку
       # модулей в runtime и другие дефекты упаковки.
       - name: Проверка запуска собранного приложения
-        if: runner.os == 'macOS'
         run: |
           set -euo pipefail
           APP=desktopApp/build/compose/binaries/main/app/ZAE.app
@@ -208,7 +218,6 @@ jobs:
           kill "$APP_PID" 2>/dev/null || true
 
       - name: Публикация DMG
-        if: runner.os == 'macOS'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zae-macos-dmg
