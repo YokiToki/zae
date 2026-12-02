@@ -155,6 +155,39 @@ class DirectiveAllowlistTest {
     }
 
     @Test
+    fun `все директивы PKI запрещают ссылку на внешний файл`() {
+        // Список обязан совпадать с запрещёнными файловыми директивами
+        // привилегированного помощника: иначе конфигурация, принятая
+        // приложением, отклонялась бы помощником на границе доверия.
+        val fileReferenceDirectives = listOf(
+            "ca",
+            "cert",
+            "key",
+            "dh",
+            "pkcs12",
+            "extra-certs",
+            "tls-auth",
+            "tls-crypt",
+            "tls-crypt-v2",
+        )
+
+        fileReferenceDirectives.forEach { directive ->
+            assertNotNull(
+                OvpnDirectiveAllowlist.rejectReason(directive, listOf("file.pem")),
+                "Директива $directive должна отклонять ссылку на файл",
+            )
+        }
+    }
+
+    @Test
+    fun `встроенный блок PKI не отклоняется`() {
+        // Сертификаты, встроенные в конфигурацию, разрешены: запрещена
+        // только ссылка на внешний файл.
+        assertNull(OvpnDirectiveAllowlist.rejectReason("ca", emptyList()))
+        assertNull(OvpnDirectiveAllowlist.rejectReason("tls-auth", emptyList()))
+    }
+
+    @Test
     fun `превышение размера файла отклоняется`() {
         val huge = buildString {
             append("client\n")

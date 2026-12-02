@@ -45,6 +45,55 @@ target_link_libraries(zae_tunnel_config_test PRIVATE zae_openvpn3_flags)
 
 add_test(NAME tunnel_config COMMAND zae_tunnel_config_test)
 
+# --- Тест сверки состояния сети ---------------------------------------------
+#
+# Проверяется реакция на смену сети: маршруты и DNS туннеля восстанавливаются,
+# а если это невозможно — возвращается ошибка с понятной причиной. Платформенные
+# слои заменены подставными реализациями, поэтому тест не трогает систему.
+
+add_executable(zae_network_state_reconciler_test
+    network_state_reconciler_test.cpp
+)
+
+target_include_directories(zae_network_state_reconciler_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+)
+
+target_compile_features(zae_network_state_reconciler_test PRIVATE cxx_std_20)
+
+find_package(Threads REQUIRED)
+target_link_libraries(zae_network_state_reconciler_test PRIVATE
+    Threads::Threads
+    zae_core
+)
+
+add_test(NAME network_state_reconciler COMMAND zae_network_state_reconciler_test)
+
+# --- Тест порядка отключения туннелей ---------------------------------------
+#
+# Проверяется порядок остановки (split-туннели первыми, полный туннель
+# последним) и обработка конфликтующего push-маршрута: занятый маршрут не
+# применяется, но туннели при этом не отключаются.
+
+add_executable(zae_tunnel_shutdown_order_test
+    tunnel_shutdown_order_test.cpp
+)
+
+target_include_directories(zae_tunnel_shutdown_order_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+)
+
+target_compile_features(zae_tunnel_shutdown_order_test PRIVATE cxx_std_20)
+
+find_package(Threads REQUIRED)
+target_link_libraries(zae_tunnel_shutdown_order_test PRIVATE
+    Threads::Threads
+    zae_core
+    zae_openvpn3_static
+)
+
+add_test(NAME tunnel_shutdown_order COMMAND zae_tunnel_shutdown_order_test)
+
 # --- Тест жизненного цикла сессии -------------------------------------------
 #
 # Тест проверяет остановку сессии из чужого потока, упорядоченную доставку

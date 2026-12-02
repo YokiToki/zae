@@ -448,6 +448,7 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
         // Туннель поднят: сохраняем сведения о нём для диагностики и для
         // проверок, которым важно отличать туннель ZAE от других туннелей
         // на той же машине.
+        PlatformTunnelState platform;
         {
             std::lock_guard<std::mutex> lock(infoMutex_);
             info_ = TunnelInfo{};
@@ -472,14 +473,24 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
                 info_.mtu = config.mtu;
                 info_.rerouteGateway = config.rerouteGateway;
             }
-            const PlatformTunnelState platform = tun_->platformState();
+            platform = tun_->platformState();
             info_.interfaceName = platform.interfaceName;
             info_.dnsState = platform.dnsState;
+            info_.routeWarnings = platform.routeWarnings;
             if (!platform.dnsServers.empty()) {
                 // Адаптер применяет к системе именно эти адреса: они
                 // отфильтрованы по правилам операционной системы.
                 info_.dnsServers = platform.dnsServers;
             }
+        }
+
+        // Конфликты маршрутов показываются пользователю: маршрут, занятый
+        // другим туннелем, не применён, но туннель продолжает работать.
+        for (const auto& warning : platform.routeWarnings) {
+            SessionEvent event;
+            event.kind = SessionEvent::Kind::Log;
+            event.message = "Маршрут не применён: " + warning;
+            emit(event);
         }
 
         return fd;
@@ -1006,6 +1017,12 @@ std::string Session::start(const std::string& config, EventSink sink, SessionOpt
                 impl_->config;
         }
         impl_->tun = std::move(options.tun);
+        if (impl_->tun) {
+            // Идентификатор сессии нужен адаптеру, чтобы сверить
+            // push-маршруты сервера с маршрутами других туннелей и не
+            // отобрать чужой маршрут.
+            impl_->tun->setSessionId(impl_->id);
+        }
         impl_->protect = std::move(options.protect);
         impl_->requireSocketProtect = options.requireSocketProtect;
         impl_->maxAuthAttempts = options.maxAuthAttempts;
@@ -1070,8 +1087,12 @@ SessionState Session::state() const noexcept {
     return impl_->state;
 }
 
-TrafficStats Session::stats() const noexcept {
-    TrafficStats stats;
+std::string Session::profileId() const noexcept {
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    return impl_->profileId;
+}
+
+TrafficStats Session::stats() const noexcept {    TrafficStats stats;
     std::shared_ptr<CoreClient> current;
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);

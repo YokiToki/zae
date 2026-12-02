@@ -180,7 +180,13 @@ const std::vector<std::string>& allowlist() {
         "static-challenge",
         "auth-token",
 
-        // PKI: файлы читаются ядром из каталога профиля.
+        // PKI: сертификаты и ключи принимаются только во встроенных
+        // блоках (<ca>…</ca> и подобных). Ссылка на внешний файл
+        // отвергается: файл лежит вне приватного каталога профиля, и его
+        // содержимое приложение не контролирует. Список совпадает с
+        // запрещёнными файловыми директивами помощника
+        // (`native/ipc/config_policy.cpp`), иначе конфигурация,
+        // принятая приложением, отклонялась бы помощником.
         "ca",
         "cert",
         "key",
@@ -232,6 +238,31 @@ std::string Subnet::toString() const {
            std::to_string((value >> 16) & 0xFF) + "." +
            std::to_string((value >> 8) & 0xFF) + "." +
            std::to_string(value & 0xFF) + "/" + std::to_string(prefixLength);
+}
+
+bool parseSubnet(const std::string& text, Subnet* subnet) {
+    if (!subnet) {
+        return false;
+    }
+
+    const auto slash = text.find('/');
+    if (slash == std::string::npos) {
+        return false;
+    }
+
+    std::uint32_t address = 0;
+    if (!parseIpv4(text.substr(0, slash), address)) {
+        return false;
+    }
+
+    int length = 0;
+    if (!parsePrefixLength(text.substr(slash + 1), length)) {
+        return false;
+    }
+
+    subnet->address = applyMask(address, length);
+    subnet->prefixLength = length;
+    return true;
 }
 
 RoutePlan analyzeRoutes(const std::string& config) {
@@ -417,6 +448,26 @@ std::string normalizeConfig(const std::string& config) {
     return result;
 }
 
+/// Директивы, допустимые только во встроенных блоках.
+///
+/// Такая директива отдельной строкой ссылается на внешний файл, а он
+/// лежит вне приватного каталога профиля. Поэтому форма с файлом
+/// отвергается, а встроенный блок (<ca>…</ca>) разбирается как данные.
+const std::vector<std::string>& inlineOnlyDirectives() {
+    static const std::vector<std::string> directives = {
+        "ca",
+        "cert",
+        "key",
+        "dh",
+        "pkcs12",
+        "extra-certs",
+        "tls-auth",
+        "tls-crypt",
+        "tls-crypt-v2",
+    };
+    return directives;
+}
+
 ConfigValidationResult validateConfig(const std::string& config) {
     ConfigValidationResult result;
 
@@ -459,6 +510,16 @@ ConfigValidationResult validateConfig(const std::string& config) {
         std::istringstream directiveStream(line);
         std::string directive;
         directiveStream >> directive;
+
+        const auto& inlineOnly = inlineOnlyDirectives();
+        if (std::find(inlineOnly.begin(), inlineOnly.end(), directive) != inlineOnly.end()) {
+            result.valid = false;
+            result.rejectedDirective = directive;
+            result.error = "Директива " + directive +
+                           " не может ссылаться на внешний файл: содержимое должно быть "
+                           "встроено в конфигурацию";
+            return result;
+        }
 
         const auto& allowed = allowlist();
         if (std::find(allowed.begin(), allowed.end(), directive) == allowed.end()) {

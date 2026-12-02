@@ -12,6 +12,10 @@ add_library(zae_core STATIC
     mac_tun_adapter.cpp
     network_registry.cpp
     mac_network_backend.cpp
+    mac_network_state_provider.cpp
+    route_manager.cpp
+    dns_manager.cpp
+    network_state_reconciler.cpp
 )
 
 target_include_directories(zae_core PUBLIC

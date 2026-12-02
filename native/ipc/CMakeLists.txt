@@ -37,6 +37,8 @@ foreach(case
     forbidden-directive
     secrets-redaction
     client-sessions
+    peer-uid-check
+    client-burst
 )
     add_test(NAME ipc_${case} COMMAND zae_ipc_test ${case})
 endforeach()

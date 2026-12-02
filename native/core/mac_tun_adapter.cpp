@@ -16,6 +16,7 @@
 #include <openvpn/tun/mac/client/tunsetup.hpp>
 
 #include "zae/core/mac_dns.hpp"
+#include "zae/core/route_manager.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -79,6 +80,99 @@ bool collectDns(const openvpn::TunBuilderCapture& capture, macdns::DnsSettings& 
     return true;
 }
 
+/// Собирает текстовый префикс маршрута ядра.
+///
+/// Префикс нужен учёту занятых маршрутов: он сравнивается с префиксами
+/// других туннелей.
+std::string routePrefix(const openvpn::TunBuilderCapture::Route& route) {
+    return route.address + "/" + std::to_string(route.prefix_length);
+}
+
+/// Убирает из конфигурации маршруты, занятые другими туннелями.
+///
+/// Правило «чужое не трогаем»: маршрут другого туннеля не отбирается и не
+/// перезаписывается — он просто исключается из применения. Туннель при
+/// этом остаётся рабочим, а причины исключения возвращаются вызывающему
+/// коду понятными сообщениями.
+std::vector<std::string> filterConflictingRoutes(openvpn::TunBuilderCapture& capture,
+                                                  const std::string& sessionId) {
+    std::vector<std::string> warnings;
+
+    auto ledger = globalRouteManager();
+    if (!ledger) {
+        return warnings;
+    }
+
+    // Маршруты, которые сервер прислал в push-опциях.
+    std::vector<RouteClaim> pushRoutes;
+
+    for (const auto& route : capture.add_routes) {
+        if (route.ipv6) {
+            // Учёт ведётся только для IPv4: подсети IPv6 в нём не описаны.
+            continue;
+        }
+
+        RouteClaim parsed;
+        if (!parseTunnelRoute(routePrefix(route), &parsed)) {
+            continue;
+        }
+
+        pushRoutes.push_back(parsed);
+    }
+
+    // Перенаправление всего трафика равносильно маршруту по умолчанию.
+    if (capture.reroute_gw.ipv4) {
+        RouteClaim defaultRoute;
+        defaultRoute.prefix = "default";
+        defaultRoute.defaultRoute = true;
+        defaultRoute.subnet = Subnet{0, 0};
+        pushRoutes.push_back(defaultRoute);
+    }
+
+    const auto decision = decidePushRoutes(sessionId, pushRoutes, *ledger);
+
+    for (const auto& warning : decision.warnings) {
+        warnings.push_back(warning);
+    }
+
+    // Конфликтующие подсети исключаются из применения: чужой маршрут
+    // остаётся нетронутым.
+    std::vector<openvpn::TunBuilderCapture::Route> kept;
+    kept.reserve(capture.add_routes.size());
+
+    for (const auto& route : capture.add_routes) {
+        if (route.ipv6) {
+            kept.push_back(route);
+            continue;
+        }
+
+        RouteClaim parsed;
+        if (!parseTunnelRoute(routePrefix(route), &parsed)) {
+            kept.push_back(route);
+            continue;
+        }
+
+        const bool allowed = std::any_of(decision.allowed.begin(), decision.allowed.end(),
+                                         [&](const RouteClaim& candidate) {
+                                             return candidate.prefix == parsed.prefix;
+                                         });
+        if (allowed) {
+            kept.push_back(route);
+        }
+    }
+
+    capture.add_routes = std::move(kept);
+
+    // Маршрут по умолчанию, занятый другим туннелем, не применяется: иначе
+    // работающий туннель потерял бы связь.
+    if (decision.defaultRouteBlocked) {
+        capture.reroute_gw.ipv4 = false;
+        capture.reroute_gw.flags = 0;
+    }
+
+    return warnings;
+}
+
 } // namespace
 
 struct MacTunAdapter::Impl {
@@ -102,6 +196,15 @@ struct MacTunAdapter::Impl {
 
     /// Защищает состояние: его читает поток IPC, а пишет поток соединения.
     mutable std::mutex mutex;
+
+    /// Идентификатор сессии.
+    ///
+    /// Нужен для сверки push-маршрутов с маршрутами других туннелей:
+    /// собственные маршруты сессии конфликтом не считаются.
+    std::string sessionId;
+
+    /// Предупреждения о маршрутах, не применённых из-за конфликта.
+    std::vector<std::string> routeWarnings;
 };
 
 MacTunAdapter::MacTunAdapter()
@@ -125,6 +228,21 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
     macdns::DnsSettings dnsSettings;
     const bool hasDns = collectDns(capture, dnsSettings);
     capture.reset_dns_options();
+
+    // Маршруты сервера сверяются с маршрутами других туннелей: чужой
+    // маршрут не отбирается, конфликтующий — исключается из применения.
+    // Туннель при этом не отключается: он продолжает работать, а причина
+    // исключения попадает в сведения о туннеле.
+    std::string sessionId;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        sessionId = impl_->sessionId;
+    }
+    const auto routeWarnings = filterConflictingRoutes(capture, sessionId);
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        impl_->routeWarnings = routeWarnings;
+    }
 
     impl_->setup.reset(new openvpn::TunMac::Setup());
     openvpn::TunMac::Setup::Config config;
@@ -239,6 +357,14 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
     return fd;
 }
 
+void MacTunAdapter::setSessionId(const std::string& sessionId) {
+    if (!impl_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->sessionId = sessionId;
+}
+
 void MacTunAdapter::teardown() noexcept {
     if (!impl_) {
         return;
@@ -299,6 +425,7 @@ PlatformTunnelState MacTunAdapter::platformState() const {
     state.interfaceName = impl_->ifaceName;
     state.dnsState = impl_->dnsState;
     state.dnsServers = impl_->dnsServers;
+    state.routeWarnings = impl_->routeWarnings;
     return state;
 }
 

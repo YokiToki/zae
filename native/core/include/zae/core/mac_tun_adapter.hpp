@@ -34,7 +34,17 @@ class MacTunAdapter final : public TunProvider {
     ///
     /// Возвращает дескриптор интерфейса или -1 при ошибке; в error
     /// записывается описание причины.
+    ///
+    /// Маршруты, полученные от сервера в push-опциях, сверяются с
+    /// маршрутами других туннелей: занятые чужие маршруты не применяются,
+    /// а конфликт описывается в platformState().routeWarnings.
     int establishConfig(openvpn::TunBuilderCapture& capture, std::string* error) override;
+
+    /// Запоминает идентификатор сессии.
+    ///
+    /// Идентификатор нужен, чтобы отличать собственные маршруты сессии от
+    /// чужих при сверке push-маршрутов.
+    void setSessionId(const std::string& sessionId) override;
 
     /// Убирает маршруты и адреса, восстанавливает исходные настройки DNS.
     void teardown() noexcept override;

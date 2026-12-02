@@ -316,10 +316,35 @@ class LocalTcpServer {
     std::thread worker_;
 };
 
+/// Извлекает транспортный протокол из директивы `proto` профиля.
+///
+/// Возвращает "udp" по умолчанию: так ведёт себя сам OpenVPN.
+std::string extractProto(const std::string &profile) {
+    std::istringstream stream(profile);
+    std::string line;
+    while (std::getline(stream, line)) {
+        const auto comment = line.find_first_of("#;");
+        if (comment != std::string::npos) {
+            line = line.substr(0, comment);
+        }
+        std::istringstream fields(line);
+        std::string directive;
+        if (!(fields >> directive) || directive != "proto") {
+            continue;
+        }
+        std::string proto;
+        if (fields >> proto) {
+            return proto;
+        }
+    }
+    return "udp";
+}
+
 /// Извлекает адрес и порт сервера из директивы `remote` профиля.
 ///
 /// Возвращает false, если в профиле нет директивы `remote`.
-bool extractRemote(const std::string &profile, std::string &host, int &port) {    std::istringstream stream(profile);
+bool extractRemote(const std::string &profile, std::string &host, int &port) {
+    std::istringstream stream(profile);
     std::string line;
     while (std::getline(stream, line)) {
         const auto comment = line.find_first_of("#;");
@@ -349,16 +374,20 @@ bool extractRemote(const std::string &profile, std::string &host, int &port) {  
     return false;
 }
 
-/// Проверяет доступность сервера: пробует установить TCP-соединение.
+/// Проверяет доступность сервера: пробует установить соединение того же
+/// транспорта, который указан в профиле.
 ///
-/// Соединение устанавливается с коротким таймаутом и сразу закрывается:
-/// проверяется только доступность адреса, а не работоспособность протокола
+/// Для UDP соединение не устанавливается: вместо него отправляется пустой
+/// дейтаграмм, а доступность определяется по отсутствию ошибки.
+/// Проверяется только доступность адреса, а не работоспособность протокола
 /// OpenVPN.
-bool probeServer(const std::string &host, int port) {
+bool probeServer(const std::string &host, int port, const std::string &proto) {
 #if !defined(_WIN32)
+    const bool overUdp = proto == "udp" || proto == "udp6";
+
     addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
+    hints.ai_socktype = overUdp ? SOCK_DGRAM : SOCK_STREAM;
 
     addrinfo *resolved = nullptr;
     const std::string service = std::to_string(port);
@@ -377,6 +406,21 @@ bool probeServer(const std::string &host, int port) {
         // на недоступном адресе.
         const int flags = fcntl(handle, F_GETFL, 0);
         fcntl(handle, F_SETFL, flags | O_NONBLOCK);
+
+        if (overUdp) {
+            // Для UDP «соединение» не устанавливается: достаточно
+            // отправить пустой дейтаграмм и убедиться, что адрес
+            // достижим.
+            // Дейтаграмма отправляется явным адресом: неподключённый
+            // UDP-сокет не принимает `send` без адреса назначения.
+            const ssize_t sent = ::sendto(handle, "", 0, 0, entry->ai_addr,
+                                          entry->ai_addrlen);
+            if (sent >= 0) {
+                reachable = true;
+            }
+            ::close(handle);
+            continue;
+        }
 
         int result = ::connect(handle, entry->ai_addr, entry->ai_addrlen);
         if (result != 0 && errno == EINPROGRESS) {
@@ -602,7 +646,9 @@ int main(int argc, char **argv) {
             }
         }
 
-        if (!probeServer(serverHost, serverPort)) {
+        const std::string serverProto = extractProto(serverProfile);
+
+        if (!probeServer(serverHost, serverPort, serverProto)) {
             unavailableReason = "сервер " + serverHost + ":" + std::to_string(serverPort) +
                                 " недоступен";
         } else {
