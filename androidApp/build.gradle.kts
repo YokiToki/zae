@@ -14,6 +14,8 @@ dependencies {
     implementation(compose.ui)
     implementation(libs.androidx.tv.material)
     implementation(libs.androidx.tv.foundation)
+    // Драйвер SQLite для локальной базы метаданных профилей.
+    implementation(libs.sqldelight.android.driver)
 }
 
 android {

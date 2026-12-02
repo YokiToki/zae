@@ -60,7 +60,21 @@ kotlin {
                 implementation(libs.sqldelight.sqlite.driver)
             }
         }
+        getByName("desktopTest").dependencies {
+            // Тесты общих компонентов: они рендерятся настоящим Compose,
+            // поэтому проверка ловит ошибки разметки и темы.
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+        }
     }
+}
+
+compose.resources {
+    // Пакет сгенерированных ресурсов задаётся явно: по умолчанию он
+    // строится из имени корневого проекта и не совпадает с namespace
+    // общего модуля.
+    packageOfResClass = "io.github.yokitoki.zae.shared.resources"
+    generateResClass = org.jetbrains.compose.resources.ResourcesExtension.ResourceClassGeneration.Always
 }
 
 sqldelight {

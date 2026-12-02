@@ -2,4 +2,51 @@
 <resources>
     <string name="app_name">ZAE</string>
     <string name="app_tagline">OpenVPN-клиент с поддержкой параллельных туннелей</string>
+
+    <!-- Общие экраны -->
+    <string name="screen_profiles_title">Профили</string>
+    <string name="screen_profiles_empty">Профилей пока нет</string>
+    <string name="screen_profiles_empty_hint">Импортируйте файл .ovpn, чтобы начать</string>
+    <string name="screen_profiles_import">Импортировать профиль</string>
+    <string name="screen_profiles_delete">Удалить профиль</string>
+    <string name="screen_profiles_rename">Переименовать</string>
+
+    <!-- Состояние туннеля -->
+    <string name="state_idle">Отключено</string>
+    <string name="state_connecting">Подключение</string>
+    <string name="state_authenticating">Ожидание ввода</string>
+    <string name="state_connected">Подключено</string>
+    <string name="state_disconnecting">Отключение</string>
+    <string name="state_error">Ошибка</string>
+
+    <!-- Кнопка соединения -->
+    <string name="connect_button_connect">Подключить</string>
+    <string name="connect_button_disconnect">Отключить</string>
+
+    <!-- Аутентификация -->
+    <string name="auth_username">Логин</string>
+    <string name="auth_password">Пароль</string>
+    <string name="auth_submit">Подключить</string>
+    <string name="auth_cancel">Отмена</string>
+    <string name="auth_code">Код</string>
+    <string name="auth_code_confirm">Подтвердить</string>
+    <string name="auth_code_prompt">Введите код из сообщения</string>
+    <string name="auth_cancelled">Аутентификация отменена</string>
+
+    <!-- Тип туннеля -->
+    <string name="tunnel_type_full">Полный</string>
+    <string name="tunnel_type_split">Раздельный</string>
+
+    <!-- Ошибки -->
+    <string name="error_multiple_full_tunnel">Полный туннель уже работает: %1$s</string>
+    <string name="error_import_failed">Не удалось импортировать профиль</string>
+    <string name="error_connection_failed">Не удалось подключиться</string>
+    <string name="error_unknown_server">Адрес сервера не указан</string>
+
+    <!-- Диагностика -->
+    <string name="diagnostics_title">Диагностика</string>
+    <string name="diagnostics_interface">Интерфейс туннеля</string>
+    <string name="diagnostics_mtu">MTU</string>
+    <string name="diagnostics_dns">DNS</string>
+    <string name="diagnostics_routes">Маршруты</string>
 </resources>

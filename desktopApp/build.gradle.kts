@@ -15,6 +15,8 @@ dependencies {
     implementation(compose.ui)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.swing)
+    // Драйвер SQLite для локальной базы метаданных профилей.
+    implementation(libs.sqldelight.sqlite.driver)
 }
 
 kotlin {

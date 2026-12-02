@@ -11,9 +11,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import zae.shared.generated.resources.Res
-import zae.shared.generated.resources.app_name
-import zae.shared.generated.resources.app_tagline
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.app_name
+import io.github.yokitoki.zae.shared.resources.app_tagline
 
 /**
  * Общий корневой экран приложения.
