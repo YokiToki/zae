@@ -33,6 +33,10 @@ native/**/cmake_install.cmake
 native/**/Makefile
 compile_commands.json
 
+# Файл блокировки применения патчей ядра: общий для всех процессов
+# конфигурации CMake, которые правят подмодуль одновременно.
+native/.zae-patch.lock
+
 # Ядро OpenVPN 3 Core: сборочные артефакты подмодуля
 native/openvpn3/build/
 native/openvpn3/deps/
