@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.sqldelight)
 }
 
 kotlin {
@@ -40,12 +41,14 @@ kotlin {
             implementation(compose.components.resources)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
+            implementation(libs.sqldelight.runtime)
         }
         commonTest.dependencies {
             implementation(kotlin("test"))
         }
         androidMain.dependencies {
             implementation(libs.androidx.core.ktx)
+            implementation(libs.sqldelight.android.driver)
         }
         androidMain.get().dependsOn(jvmShared)
         val desktopMain by getting {
@@ -53,7 +56,20 @@ kotlin {
             dependencies {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.kotlinx.coroutines.swing)
+                implementation(libs.sqldelight.sqlite.driver)
             }
+        }
+    }
+}
+
+sqldelight {
+    databases {
+        create("ZaeDatabase") {
+            packageName.set("io.github.yokitoki.zae.shared.db")
+            // Схема выводится из файлов миграций: `1.sqm` создаёт первую
+            // версию, `2.sqm` переводит её во вторую. Так история схемы
+            // хранится в одном месте и не может разойтись с запросами.
+            deriveSchemaFromMigrations.set(true)
         }
     }
 }

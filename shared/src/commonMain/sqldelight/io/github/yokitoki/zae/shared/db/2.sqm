@@ -1,0 +1,16 @@
+-- Переход со схемы версии 2 к версии 3.
+--
+-- В версии 2 не было отметки о последнем использовании профиля и не было
+-- журнала импорта: без журнала невозможно понять, откуда взялся профиль,
+-- и откатить ошибочный импорт.
+
+ALTER TABLE profile_metadata ADD COLUMN last_used_at INTEGER;
+
+CREATE INDEX profile_metadata_last_used ON profile_metadata(last_used_at);
+
+CREATE TABLE profile_import_log (
+    id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+    profile_id TEXT NOT NULL,
+    imported_at INTEGER NOT NULL,
+    source_name TEXT
+);

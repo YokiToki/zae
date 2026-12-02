@@ -71,6 +71,7 @@ class ProfileImporter(
             hasCompLzo = metadata.hasCompLzo,
             hasRedirectGateway = metadata.hasRedirectGateway,
             routeCount = metadata.routeCount,
+            configFileName = fileName,
             importedAt = clock(),
         )
 

@@ -82,6 +82,7 @@ data class ProfileMetadata(
     val hasRedirectGateway: Boolean = false,
     val hasCompLzo: Boolean = false,
     val routeCount: Int = 0,
+    val configFileName: String? = null,
     val importedAt: Long = 0L,
     val lastUsedAt: Long? = null,
 ) {
