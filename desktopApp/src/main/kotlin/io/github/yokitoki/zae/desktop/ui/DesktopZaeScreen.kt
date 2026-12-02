@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.components.ConnectButton
+import io.github.yokitoki.zae.shared.design.components.Ipv6Toggle
 import io.github.yokitoki.zae.shared.design.components.StateIndicator
 import io.github.yokitoki.zae.shared.design.components.StatusRow
 import io.github.yokitoki.zae.shared.design.components.TrafficUnits
@@ -106,6 +107,7 @@ fun DesktopZaeScreen(
                 selectedProfileId = uiState.selectedProfileId,
                 onSelectProfile = controller::selectProfile,
                 onConnect = controller::connect,
+                onIpv6AllowedChange = controller::setIpv6Allowed,
                 modifier = Modifier.weight(1f),
             )
 
@@ -209,6 +211,7 @@ private fun DesktopProfilesColumn(
     selectedProfileId: ProfileId?,
     onSelectProfile: (ProfileId?) -> Unit,
     onConnect: (Profile) -> Unit,
+    onIpv6AllowedChange: (ProfileId, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -225,13 +228,28 @@ private fun DesktopProfilesColumn(
 
         profiles.forEach { profile ->
             val session = sessions.firstOrNull { it.profileId == profile.id }
-            ProfileRow(
-                profile = profile,
-                session = session,
-                selected = profile.id == selectedProfileId,
-                onSelect = { onSelectProfile(profile.id) },
-                onConnect = { onConnect(profile) },
-            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(tokens.spacing.extraSmall),
+            ) {
+                ProfileRow(
+                    profile = profile,
+                    session = session,
+                    selected = profile.id == selectedProfileId,
+                    onSelect = { onSelectProfile(profile.id) },
+                    onConnect = { onConnect(profile) },
+                )
+
+                // Переключатель IPv6 есть только у раздельного туннеля:
+                // в полном туннеле IPv6 блокируется политикой.
+                Ipv6Toggle(
+                    tunnelType = profile.tunnelType,
+                    allowed = profile.metadata.ipv6Allowed,
+                    onAllowedChange = { allowed ->
+                        onIpv6AllowedChange(profile.id, allowed)
+                    },
+                )
+            }
         }
     }
 }

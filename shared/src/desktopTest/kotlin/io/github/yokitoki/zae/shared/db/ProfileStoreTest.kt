@@ -97,6 +97,15 @@ class ProfileStoreTest {
     }
 
     @Test
+    fun `политика IPv6 сохраняется между запусками`() {
+        store.save(metadata())
+
+        store.save(metadata().copy(ipv6Allowed = true))
+
+        assertTrue(store.find(ProfileId("profile-1"))!!.ipv6Allowed)
+    }
+
+    @Test
     fun `профиль удаляется`() {
         store.save(metadata())
 

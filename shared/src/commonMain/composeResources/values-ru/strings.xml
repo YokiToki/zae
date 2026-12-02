@@ -11,6 +11,12 @@
     <string name="screen_profiles_delete">Удалить профиль</string>
     <string name="screen_profiles_rename">Переименовать</string>
 
+    <!-- IPv6 в туннеле -->
+    <string name="profile_ipv6_allowed">IPv6 разрешён в этом туннеле</string>
+    <string name="profile_ipv6_blocked">IPv6 заблокирован в этом туннеле</string>
+    <string name="profile_ipv6_hint">Включайте, только если провайдер поддерживает IPv6: иначе трафик IPv6 может уйти мимо туннеля.</string>
+    <string name="profile_ipv6_full_tunnel_hint">Полный туннель всегда блокирует IPv6, чтобы трафик не утекал мимо туннеля.</string>
+
     <!-- Состояние туннеля -->
     <string name="state_idle">Отключено</string>
     <string name="state_connecting">Подключение</string>

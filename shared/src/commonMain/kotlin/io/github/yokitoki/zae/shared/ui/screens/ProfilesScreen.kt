@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
@@ -13,6 +14,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import io.github.yokitoki.zae.shared.design.components.Ipv6Toggle
 import io.github.yokitoki.zae.shared.design.components.ProfileCard
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.Profile
@@ -34,6 +36,7 @@ import org.jetbrains.compose.resources.stringResource
  * @param onSelect обработчик выбора профиля.
  * @param onImport обработчик импорта профиля.
  * @param onDelete обработчик удаления профиля.
+ * @param onIpv6AllowedChange обработчик включения и выключения IPv6.
  */
 @Composable
 fun ProfilesScreen(
@@ -45,6 +48,7 @@ fun ProfilesScreen(
     emptyTitle: String? = null,
     emptyHint: String? = null,
     importLabel: String? = null,
+    onIpv6AllowedChange: ((Profile, Boolean) -> Unit)? = null,
 ) {
     val tokens = zaeTokens()
     val title = emptyTitle ?: stringResource(Res.string.screen_profiles_empty)
@@ -70,11 +74,29 @@ fun ProfilesScreen(
                     items = state.orderedProfiles,
                     key = { it.id.value },
                 ) { profile ->
-                    ProfileCard(
-                        profile = profile,
-                        selected = profile.id == state.selectedProfileId,
-                        onClick = { onSelect(profile) },
-                    )
+                    Column(
+                        modifier = Modifier.width(tokens.sizes.profileCardWidth),
+                        verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
+                    ) {
+                        ProfileCard(
+                            profile = profile,
+                            selected = profile.id == state.selectedProfileId,
+                            onClick = { onSelect(profile) },
+                        )
+
+                        // Переключатель IPv6 есть только у раздельного
+                        // туннеля: в полном туннеле IPv6 блокируется
+                        // политикой безопасности.
+                        if (onIpv6AllowedChange != null) {
+                            Ipv6Toggle(
+                                tunnelType = profile.tunnelType,
+                                allowed = profile.metadata.ipv6Allowed,
+                                onAllowedChange = { allowed ->
+                                    onIpv6AllowedChange(profile, allowed)
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }

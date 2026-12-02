@@ -67,6 +67,9 @@ fun ZaeHomeScreen(
                     onSelect = { profile -> container.profilesHolder.selectProfile(profile.id) },
                     modifier = Modifier.fillMaxWidth(),
                     onImport = { container.profilesHolder.refresh() },
+                    onIpv6AllowedChange = { profile, allowed ->
+                        container.profilesHolder.setIpv6Allowed(profile.id, allowed)
+                    },
                 )
             }
 

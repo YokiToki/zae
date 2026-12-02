@@ -114,6 +114,20 @@ class DesktopAppController(
     }
 
     /**
+     * Включает или выключает IPv6 для профиля.
+     *
+     * Настройка хранится в метаданных профиля и применяется при
+     * следующем подключении. В полном туннеле IPv6 остаётся
+     * заблокированным: там он всё равно ушёл бы мимо туннеля.
+     *
+     * @param profileId идентификатор профиля.
+     * @param allowed разрешить ли IPv6.
+     */
+    fun setIpv6Allowed(profileId: ProfileId, allowed: Boolean) {
+        container.profilesHolder.setIpv6Allowed(profileId, allowed)
+    }
+
+    /**
      * Подключает профиль.
      *
      * Проверка «не более одного полного туннеля» выполняется доменом:

@@ -96,28 +96,71 @@ private fun writeUserVersion(path: String, version: Long) {
 private fun hasSchema(path: String): Boolean = detectSchemaVersion(path) > 0L
 
 /**
- * Определяет версию схемы по составу таблиц.
+ * Определяет версию схемы по составу таблиц и колонок.
  *
  * Используется для баз, созданных версией приложения, которая ещё не
- * выставляла `PRAGMA user_version`.
+ * выставляла `PRAGMA user_version`. Версия определяется по наличию
+ * колонок: по одной таблице нельзя отличить схему версии 3 от версии 4,
+ * а миграция поверх уже применённой упала бы.
  *
  * @param path путь к файлу базы.
  * @return версия схемы: `0`, если схемы нет.
  */
 private fun detectSchemaVersion(path: String): Long = try {
     DriverManager.getConnection("jdbc:sqlite:$path").use { connection ->
-        connection.createStatement().use { statement ->
-            statement.executeQuery(
-                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'profile_metadata'",
-            ).use { result ->
-                if (result.next() && result.getLong(1) > 0) {
-                    ZaeDatabase.Schema.version
-                } else {
-                    0L
-                }
-            }
+        if (!hasTable(connection, "profile_metadata")) {
+            return@use 0L
+        }
+        when {
+            !hasColumn(connection, "profile_metadata", "ipv6_allowed") -> 3L
+            else -> ZaeDatabase.Schema.version
         }
     }
 } catch (error: java.sql.SQLException) {
     0L
+}
+
+/**
+ * Проверяет, есть ли в базе таблица.
+ *
+ * @param connection открытое соединение с базой.
+ * @param table имя таблицы.
+ * @return `true`, если таблица существует.
+ */
+private fun hasTable(connection: java.sql.Connection, table: String): Boolean = try {
+    connection.prepareStatement(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+    ).use { statement ->
+        statement.setString(1, table)
+        statement.executeQuery().use { result ->
+            result.next() && result.getLong(1) > 0
+        }
+    }
+} catch (error: java.sql.SQLException) {
+    false
+}
+
+/**
+ * Проверяет, есть ли в таблице колонка.
+ *
+ * @param connection открытое соединение с базой.
+ * @param table имя таблицы.
+ * @param column имя колонки.
+ * @return `true`, если колонка существует.
+ */
+private fun hasColumn(connection: java.sql.Connection, table: String, column: String): Boolean = try {
+    connection.createStatement().use { statement ->
+        statement.executeQuery("PRAGMA table_info($table)").use { result ->
+            var found = false
+            while (result.next()) {
+                if (result.getString(2) == column) {
+                    found = true
+                    break
+                }
+            }
+            found
+        }
+    }
+} catch (error: java.sql.SQLException) {
+    false
 }

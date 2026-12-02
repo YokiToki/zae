@@ -34,6 +34,7 @@ class SqlDelightProfileMetadataStore(
                 config_file_name = metadata.configFileName,
                 imported_at = metadata.importedAt,
                 last_used_at = metadata.lastUsedAt,
+                ipv6_allowed = if (metadata.ipv6Allowed) 1L else 0L,
             )
         }
     }
@@ -107,6 +108,7 @@ private fun Profile_metadata.toMetadata(): ProfileMetadata = ProfileMetadata(
     configFileName = config_file_name,
     importedAt = imported_at,
     lastUsedAt = last_used_at,
+    ipv6Allowed = ipv6_allowed != 0L,
 )
 
 private fun decodeRemotes(text: String): List<RemoteEndpoint> =

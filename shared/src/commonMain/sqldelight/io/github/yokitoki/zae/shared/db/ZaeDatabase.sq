@@ -13,8 +13,8 @@ insert:
 INSERT OR REPLACE INTO profile_metadata(
     id, name, tunnel_type, protocol, remotes, ciphers, requires_auth,
     has_static_challenge, has_comp_lzo, has_redirect_gateway, route_count,
-    config_file_name, imported_at, last_used_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    config_file_name, imported_at, last_used_at, ipv6_allowed
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 updateLastUsed:
 UPDATE profile_metadata SET last_used_at = ? WHERE id = ?;

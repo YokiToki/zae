@@ -3,6 +3,7 @@ package io.github.yokitoki.zae.shared.ui.state
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.ProfileId
 import io.github.yokitoki.zae.shared.ovpn.ImportResult
+import io.github.yokitoki.zae.shared.ovpn.Ipv6TogglePolicy
 import io.github.yokitoki.zae.shared.ovpn.ProfileImporter
 import io.github.yokitoki.zae.shared.ovpn.ProfileMetadataStore
 import kotlinx.coroutines.CoroutineScope
@@ -139,6 +140,47 @@ class ProfilesStateHolder(
                 _state.value = _state.value.copy(selectedProfileId = null)
                 refresh()
             }
+        }
+    }
+
+    /**
+     * Включает или выключает IPv6 для профиля.
+     *
+     * Настройка сохраняется в метаданных профиля и сразу вступает в
+     * силу: политика IPv6 подставляется в конфигурацию при следующем
+     * подключении. В полном туннеле IPv6 остаётся заблокированным
+     * независимо от запроса.
+     *
+     * @param profileId идентификатор профиля.
+     * @param allowed разрешить ли IPv6.
+     */
+    fun setIpv6Allowed(profileId: ProfileId, allowed: Boolean) {
+        scope.launch {
+            val updated = mutex.withLock {
+                val metadata = metadataStore.find(profileId) ?: return@withLock null
+                val next = Ipv6TogglePolicy.withIpv6(metadata, allowed)
+                metadataStore.save(next)
+                next
+            }
+            if (updated == null) {
+                return@launch
+            }
+            _state.value = _state.value.copy(errorMessage = null)
+            refresh()
+        }
+    }
+
+    /**
+     * Переключает IPv6 для профиля.
+     *
+     * @param profileId идентификатор профиля.
+     */
+    fun toggleIpv6(profileId: ProfileId) {
+        scope.launch {
+            val metadata = mutex.withLock {
+                metadataStore.find(profileId) ?: return@withLock null
+            } ?: return@launch
+            setIpv6Allowed(profileId, !metadata.ipv6Allowed)
         }
     }
 
