@@ -54,4 +54,12 @@
     <string name="unit_kilobytes">KB</string>
     <string name="unit_megabytes">MB</string>
     <string name="unit_gigabytes">GB</string>
+
+    <!-- Описание круглой кнопки для программ экранного доступа -->
+    <string name="connect_button_cd_idle">Connection button. Not connected. Press to connect.</string>
+    <string name="connect_button_cd_connecting">Connection button. Connecting. Press to cancel.</string>
+    <string name="connect_button_cd_authenticating">Connection button. Waiting for credentials.</string>
+    <string name="connect_button_cd_connected">Connection button. Connected. Press to disconnect.</string>
+    <string name="connect_button_cd_disconnecting">Connection button. Disconnecting.</string>
+    <string name="connect_button_cd_error">Connection button. Connection failed.</string>
 </resources>

@@ -4,8 +4,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
+import org.jetbrains.compose.resources.stringResource
 import io.github.yokitoki.zae.shared.design.ZaeTheme
 import io.github.yokitoki.zae.shared.design.desktopZaeTokens
 import io.github.yokitoki.zae.shared.design.tvZaeTokens
@@ -16,6 +18,8 @@ import io.github.yokitoki.zae.shared.domain.ProfileMetadata
 import io.github.yokitoki.zae.shared.domain.RemoteEndpoint
 import io.github.yokitoki.zae.shared.domain.TransportProtocol
 import io.github.yokitoki.zae.shared.domain.TunnelState
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.connect_button_cd_connected
 import io.github.yokitoki.zae.shared.engine.TunnelStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,13 +76,30 @@ class SharedComponentsPreviewTest {
     fun `круглая кнопка соединения отображается`() = runComposeUiTest {
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
-                ConnectButton(state = TunnelState.IDLE, onClick = {})
+                // Непрерывная анимация выключена: тест ждёт простоя
+                // композиции, а бесконечная анимация не даёт ему наступить.
+                ConnectButton(state = TunnelState.IDLE, reducedMotion = true, onClick = {})
             }
         }
 
         // Кнопка не содержит текста, но должна существовать в дереве:
         // проверяем, что рендер не упал.
         onNodeWithText("").assertDoesNotExist()
+    }
+
+    @Test
+    fun `круглая кнопка публикует описание состояния`() = runComposeUiTest {
+        // Описание берётся из тех же ресурсов, что и текст кнопки, поэтому
+        // тест не зависит от локали системы.
+        var expected = ""
+        setContent {
+            ZaeTheme(tokens = desktopZaeTokens()) {
+                expected = stringResource(Res.string.connect_button_cd_connected)
+                ConnectButton(state = TunnelState.CONNECTED, reducedMotion = true, onClick = {})
+            }
+        }
+
+        onNodeWithContentDescription(expected).assertExists()
     }
 
     @Test
