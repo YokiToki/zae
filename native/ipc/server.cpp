@@ -93,11 +93,18 @@ struct IpcServer::Impl {
         const auto window = std::chrono::milliseconds(config.connectionWindowMs);
 
         std::lock_guard<std::mutex> lock(mutex);
-        auto& attempts = connectionAttempts[uid];
 
-        while (!attempts.empty() && now - attempts.front() > window) {
-            attempts.pop_front();
+        // Записи пользователей, у которых окно давно опустело, больше не
+        // нужны: иначе счётчик разрастается числом всех, кто однажды
+        // обратился к помощнику.
+        for (auto it = connectionAttempts.begin(); it != connectionAttempts.end();) {
+            while (!it->second.empty() && now - it->second.front() > window) {
+                it->second.pop_front();
+            }
+            it = it->second.empty() ? connectionAttempts.erase(it) : std::next(it);
         }
+
+        auto& attempts = connectionAttempts[uid];
 
         if (config.maxConnectionsPerWindow <= 0 ||
             static_cast<int>(attempts.size()) >= config.maxConnectionsPerWindow) {

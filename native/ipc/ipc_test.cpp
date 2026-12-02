@@ -275,6 +275,50 @@ void testOversizedFrame() {
 }
 
 /// Превышение предела частоты подключений.
+/// Предел частоты по умолчанию не должен мешать обычному клиенту.
+///
+/// Клиент опрашивает состояние сессии, поэтому за минуту он успевает
+/// обратиться к помощнику много раз: подключение, список сессий, состояние
+/// и проверка связи. Прежний предел в пять подключений на минуту отвергал
+/// такой запрос — клиент терял доступ к собственному туннелю.
+void testDefaultRateLimitAllowsClientBurst() {
+    std::cout << "Сценарий: обычный клиент не упирается в предел частоты" << std::endl;
+
+    TempDir directory;
+    auto provider = std::make_shared<FakeSessionProvider>();
+
+    zae::ipc::ServerConfig config;
+    config.socketPath = directory.file("helper.sock");
+    config.logPath = directory.file("helper.log");
+    config.auditPath = directory.file("audit.log");
+    config.handshakeTimeoutMs = 2000;
+    config.commandTimeoutMs = 2000;
+
+    zae::ipc::IpcServer server(config, provider);
+
+    std::string error;
+    check(server.start(error), "сервер запущен с настройками по умолчанию");
+
+    zae::ipc::IpcClientConfig clientConfig;
+    clientConfig.socketPath = directory.file("helper.sock");
+
+    const int burst = 12;
+    int accepted = 0;
+    for (int i = 0; i < burst; ++i) {
+        zae::ipc::IpcClient client(clientConfig);
+        zae::ipc::IpcError result;
+        if (client.connect(result)) {
+            ++accepted;
+        }
+    }
+
+    check(accepted == burst,
+          "серия из " + std::to_string(burst) + " подключений принята, принято: " +
+              std::to_string(accepted));
+
+    server.stop();
+}
+
 void testRateLimit() {
     std::cout << "Сценарий: превышение предела частоты подключений" << std::endl;
 
@@ -654,6 +698,7 @@ int main(int argc, char** argv) {
         {"version-mismatch", testVersionMismatch},
         {"oversized-frame", testOversizedFrame},
         {"rate-limit", testRateLimit},
+        {"client-burst", testDefaultRateLimitAllowsClientBurst},
         {"forbidden-directive", testForbiddenDirective},
         {"secrets-redaction", testSecretsRedaction},
         {"client-sessions", testClientSessions},
