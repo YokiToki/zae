@@ -71,6 +71,31 @@ tunnel_interface() {
         | awk '{print $3}'
 }
 
+# Доступно ли устройство.
+#
+# Эмулятор может быть остановлен из-за нехватки памяти на машине: это не
+# отказ туннеля, и ждать надо не туннель, а возврата устройства.
+device_alive() {
+    "$ADB" shell true >/dev/null 2>&1
+}
+
+# Ждёт возврата устройства, но не дольше заданного времени.
+#
+# Возвращает 0, если устройство снова доступно.
+wait_for_device() {
+    local waited=0
+    local limit="${1:-900}"
+    while [ "$waited" -lt "$limit" ]; do
+        if device_alive; then
+            return 0
+        fi
+        echo "Устройство недоступно, ожидание возврата (${waited}/${limit} с)"
+        sleep 30
+        waited=$(( waited + 30 ))
+    done
+    return 1
+}
+
 echo "=== Idle-прогон: ${MINUTES} минут, интервал проверки ${INTERVAL} с ==="
 echo "Начало: $(date '+%Y-%m-%d %H:%M:%S')"
 
@@ -88,10 +113,26 @@ DEADLINE=$(( $(date +%s) + MINUTES * 60 ))
 SAMPLE=0
 FAILED=0
 RECONNECTS=0
+DEVICE_LOSSES=0
 PREV_COUNTERS=""
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     sleep "$INTERVAL"
+
+    if ! device_alive; then
+        # Устройство пропало: это не отказ туннеля. Ждём возврата эмулятора
+        # и продолжаем прогон, если он вернулся.
+        DEVICE_LOSSES=$(( DEVICE_LOSSES + 1 ))
+        echo "Устройство недоступно (возможно, эмулятор остановлен)"
+        if ! wait_for_device "${ZAE_IDLE_DEVICE_WAIT:-900}"; then
+            echo "ОШИБКА: устройство не вернулось"
+            FAILED=1
+            break
+        fi
+        echo "Устройство вернулось"
+        PREV_COUNTERS=""
+        continue
+    fi
 
     CURRENT_INTERFACE="$(tunnel_interface)"
     if [ -z "$CURRENT_INTERFACE" ]; then
@@ -141,6 +182,7 @@ done
 echo "--- итог ---"
 echo "Отсчётов: ${SAMPLE}"
 echo "Переподключений: ${RECONNECTS}"
+echo "Потерь устройства: ${DEVICE_LOSSES}"
 if [ "$FAILED" -eq 0 ]; then
     echo "Idle-прогон завершён без разрывов: туннель оставался активным всё время"
 else
