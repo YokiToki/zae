@@ -83,18 +83,6 @@ class ZaeVpnService : VpnService() {
     /** Было ли соединение установлено хотя бы раз. */
     private var hasConnected = false
 
-    /** Последнее значение счётчика байтов, доставленных сервером. */
-    private var lastReceivedBytes = -1L
-
-    /** Последнее значение счётчика байтов, отправленных серверу. */
-    private var lastSentBytes = -1L
-
-    /** Момент последнего ответа от сервера. */
-    private var lastReceivedAt = 0L
-
-    /** Момент последней отправки трафика в сервер. */
-    private var lastSentAt = 0L
-
     /** Дескриптор интерфейса-заглушки kill switch. */
     private var killSwitchDescriptor: ParcelFileDescriptor? = null
 
@@ -181,13 +169,6 @@ class ZaeVpnService : VpnService() {
      * сессии иначе не видно ни в интерфейсе, ни в системном журнале.
      */
     private fun startSessionLog(sessionId: String) {
-        // Счётчики новой сессии начинаются с нуля: иначе сторожевой таймер
-        // сравнивал бы значения прошлой сессии с текущими.
-        lastReceivedBytes = -1L
-        lastSentBytes = -1L
-        lastReceivedAt = SystemClock.elapsedRealtime()
-        lastSentAt = lastReceivedAt
-
         logThread?.interrupt()
         val thread = Thread {
             var lastState = -1
@@ -210,8 +191,8 @@ class ZaeVpnService : VpnService() {
                             "Счётчики: в=${stats[0]} out=${stats[1]} " +
                                 "пакетов=${stats[2]}/${stats[3]} время=${stats[4]}с"
                         )
-                        checkTunnelAlive(stats[0], stats[1], lastState == STATE_CONNECTED)
                     }
+                    checkTunnelAlive(sessionId, lastState == STATE_CONNECTED)
                     val dropped = ZaeNative.droppedEvents(sessionId)
                     if (dropped > 0) {
                         Log.w(TAG, "Потеряно событий: $dropped")
@@ -229,7 +210,7 @@ class ZaeVpnService : VpnService() {
     }
 
     /**
-     * Проверяет, что туннель действительно передаёт трафик.
+     * Проверяет, что сервер продолжает отвечать.
      *
      * Ядро OpenVPN 3 в пользовательском режиме не следит за простоями:
      * директива `ping-restart` из push-опций сервера работает только для
@@ -237,36 +218,38 @@ class ZaeVpnService : VpnService() {
      * молча считать соединение живым: трафик уходит в туннель и пропадает
      * там, а переподключение не начинается.
      *
-     * Признак умершего туннеля: трафик из устройства продолжает уходить, а
-     * ответа нет. Простой туннель без трафика таким признаком не является:
-     * в этом случае и исходящего трафика нет.
+     * Признак умершего сервера: по каналу до сервера перестали приходить
+     * пакеты. Канал учитывает управляющий канал, поэтому ответ приходит
+     * даже тогда, когда трафик туннеля идёт только в одну сторону. Раньше
+     * здесь использовались счётчики тун-интерфейса, и живой туннель с
+     * односторонним трафиком объявлялся умершим: соединение рвалось без
+     * причины.
      *
-     * @param bytesIn байты, доставленные сервером в устройство.
-     * @param bytesOut байты, отправленные устройством в сервер.
      * @param connected установлено ли соединение.
      */
-    private fun checkTunnelAlive(bytesIn: Long, bytesOut: Long, connected: Boolean) {
-        val now = SystemClock.elapsedRealtime()
-
-        if (bytesIn != lastReceivedBytes) {
-            lastReceivedBytes = bytesIn
-            lastReceivedAt = now
-        }
-        if (bytesOut != lastSentBytes) {
-            lastSentBytes = bytesOut
-            lastSentAt = now
-        }
-
+    private fun checkTunnelAlive(sessionId: String, connected: Boolean) {
         if (!connected) {
             return
         }
 
-        val silence = now - lastReceivedAt
-        val trafficFlows = now - lastSentAt < SILENCE_WINDOW_MILLIS
+        val transport = ZaeNative.sessionTransportStats(sessionId)
+        if (transport.size < 5) {
+            return
+        }
 
-        if (trafficFlows && silence > SILENCE_WINDOW_MILLIS) {
-            Log.w(TAG, "Ответ от сервера не приходит ${silence} мс при исходящем трафике")
-            lastReceivedAt = now
+        // Отрицательное значение: сервер ещё не прислал ни одного пакета,
+        // либо ядро не может определить время простоя. В обоих случаях
+        // ждать нечего: соединение только что началось.
+        val idleMillis = transport[4]
+        if (idleMillis < 0) {
+            return
+        }
+
+        if (idleMillis > SERVER_IDLE_TIMEOUT_MILLIS) {
+            Log.w(
+                TAG,
+                "Ответ от сервера не приходит ${idleMillis} мс по каналу до сервера"
+            )
             onConnectionLost("нет ответа от сервера")
         }
     }
@@ -973,7 +956,13 @@ class ZaeVpnService : VpnService() {
          * За столько секунд ответ от сервера приходит при любом живом
          * соединении: задержка в одну-две секунды — обычное дело.
          */
-        private const val SILENCE_WINDOW_MILLIS = 45_000L
+        /// Предел простоя канала до сервера.
+        ///
+        /// Сервер присылает пакеты по управляющему каналу каждые несколько
+        /// секунд, поэтому предел заведомо больше паузы между ними и
+        /// заведомо меньше времени, за которое пользователь заметит пропажу
+        /// связи.
+        private const val SERVER_IDLE_TIMEOUT_MILLIS = 45_000L
 
         /** Адрес интерфейса-заглушки kill switch. */
         private const val KILL_SWITCH_ADDRESS = "10.255.255.1"

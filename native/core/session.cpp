@@ -240,6 +240,34 @@ class CoreClient final : public openvpn::ClientAPI::OpenVPNClient {
         return stats;
     }
 
+    /// Читает счётчики транспорта: канала до сервера.
+    ///
+    /// В отличие от счётчиков тун-интерфейса сюда входит управляющий
+    /// канал. По времени с последнего пакета сервера видно, что сервер
+    /// перестал отвечать: это верный признак умершего соединения, в отличие
+    /// от тишины в одну сторону, которая бывает и у живого туннеля.
+    TransportStats readTransportStats() const {
+        TransportStats stats;
+        const auto transport = transport_stats();
+        if (transport.bytesIn > 0) {
+            stats.bytesIn = static_cast<std::uint64_t>(transport.bytesIn);
+        }
+        if (transport.bytesOut > 0) {
+            stats.bytesOut = static_cast<std::uint64_t>(transport.bytesOut);
+        }
+        if (transport.packetsIn > 0) {
+            stats.packetsIn = static_cast<std::uint64_t>(transport.packetsIn);
+        }
+        if (transport.packetsOut > 0) {
+            stats.packetsOut = static_cast<std::uint64_t>(transport.packetsOut);
+        }
+        if (transport.lastPacketReceived >= 0) {
+            // Ядро измеряет время в двоичных миллисекундах (1/1024 с).
+            stats.idleMillis = static_cast<std::int64_t>(transport.lastPacketReceived) * 1000 / 1024;
+        }
+        return stats;
+    }
+
     // --- Обработчики ядра ---------------------------------------------------
 
     void event(const openvpn::ClientAPI::Event& ev) override {
@@ -1106,6 +1134,18 @@ TrafficStats Session::stats() const noexcept {    TrafficStats stats;
     }
     stats.connectedSeconds = impl_->connectionSeconds();
     return stats;
+}
+
+TransportStats Session::transportStats() const noexcept {
+    std::shared_ptr<CoreClient> current;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        current = impl_->client;
+    }
+    if (!current) {
+        return TransportStats {};
+    }
+    return current->readTransportStats();
 }
 
 int Session::authAttempts() const noexcept {

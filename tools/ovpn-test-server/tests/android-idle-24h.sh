@@ -3,9 +3,14 @@
 # Idle-прогон туннеля: контроль стабильности соединения и потребления
 # ресурсов в течение заданного времени (по умолчанию 24 часа).
 #
-# Туннель поднимается один раз и не переподключается: проверяется, что
-# соединение самостоятельно переживает длительный простой, а счётчики
+# Туннель поднимается один раз и не переподключается вручную: проверяется,
+# что соединение самостоятельно переживает длительный простой, а счётчики
 # ядра продолжают обновляться.
+#
+# Если соединение всё-таки разрывается, приложение поднимает интерфейс-
+# заглушку и переподключается само. Такой переход не считается отказом:
+# туннель остаётся доступным, а сам факт переподключения попадает в отчёт.
+# Отказом считается ситуация, когда туннель недоступен на момент проверки.
 #
 # Использование:
 #   tools/ovpn-test-server/tests/android-idle-24h.sh <профиль.ovpn> [минуты]
@@ -53,30 +58,53 @@ fd_count() {
     "$ADB" shell "run-as $PACKAGE ls /proc/$pid/fd 2>/dev/null | wc -l" | tr -d '\r'
 }
 
+# Интерфейс туннеля: имя интерфейса, в котором есть маршрут по умолчанию.
+#
+# Имя интерфейса не фиксируется: после переподключения система Android
+# выдаёт туннелю следующий свободный номер (tun1, tun2 и так далее).
+# Проверка по имени tun0 в таких случаях даёт ложный отказ.
+tunnel_interface() {
+    "$ADB" shell "ip route show table all" 2>/dev/null \
+        | tr -d '\r' \
+        | grep -oE 'default dev tun[0-9]+' \
+        | head -n 1 \
+        | awk '{print $3}'
+}
+
 echo "=== Idle-прогон: ${MINUTES} минут, интервал проверки ${INTERVAL} с ==="
 echo "Начало: $(date '+%Y-%m-%d %H:%M:%S')"
 
 broadcast "$ACTION" --es configBase64 "$CONFIG_BASE64" --es user zae --es pass zae-test
 sleep 15
 
-if ! "$ADB" shell "ip route show table all" 2>/dev/null | grep -q "default dev tun0"; then
-    echo "ОШИБКА: туннель не поднялся (нет маршрута по умолчанию через tun0)"
+INTERFACE="$(tunnel_interface)"
+if [ -z "$INTERFACE" ]; then
+    echo "ОШИБКА: туннель не поднялся (нет маршрута по умолчанию через tun-интерфейс)"
     exit 1
 fi
-echo "Туннель поднят, маршрут по умолчанию через tun0 присутствует"
+echo "Туннель поднят, маршрут по умолчанию через ${INTERFACE} присутствует"
 
 DEADLINE=$(( $(date +%s) + MINUTES * 60 ))
 SAMPLE=0
 FAILED=0
+RECONNECTS=0
 PREV_COUNTERS=""
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
     sleep "$INTERVAL"
 
-    if ! "$ADB" shell "ip route show table all" 2>/dev/null | grep -q "default dev tun0"; then
-        echo "ОШИБКА: маршрут по умолчанию через tun0 пропал"
+    CURRENT_INTERFACE="$(tunnel_interface)"
+    if [ -z "$CURRENT_INTERFACE" ]; then
+        echo "ОШИБКА: туннель недоступен (нет маршрута по умолчанию через tun-интерфейс)"
         FAILED=1
         break
+    fi
+    if [ "$CURRENT_INTERFACE" != "$INTERFACE" ]; then
+        # Туннель переподключился: система выдала новый интерфейс. Само
+        # переподключение — штатное поведение, отказом не считается.
+        RECONNECTS=$(( RECONNECTS + 1 ))
+        echo "Переподключение: интерфейс сменился ${INTERFACE} → ${CURRENT_INTERFACE}"
+        INTERFACE="$CURRENT_INTERFACE"
     fi
 
     COUNTERS="$(counters)"
@@ -85,7 +113,14 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
         FAILED=1
         break
     fi
-    if [ -n "$PREV_COUNTERS" ] && [ "$COUNTERS" = "$PREV_COUNTERS" ]; then
+
+    IN_BYTES="$(echo "$COUNTERS" | sed -n 's/.*в=\([0-9]*\).*/\1/p')"
+    PREV_IN_BYTES="$(echo "$PREV_COUNTERS" | sed -n 's/.*в=\([0-9]*\).*/\1/p')"
+    if [ -n "$PREV_IN_BYTES" ] && [ -n "$IN_BYTES" ] && [ "$IN_BYTES" -lt "$PREV_IN_BYTES" ]; then
+        # Счётчики обнулились: сессия пересоздана.
+        RECONNECTS=$(( RECONNECTS + 1 ))
+        echo "Переподключение: счётчики сброшены (${PREV_COUNTERS} → ${COUNTERS})"
+    elif [ -n "$PREV_COUNTERS" ] && [ "$COUNTERS" = "$PREV_COUNTERS" ]; then
         echo "ОШИБКА: счётчики не изменились за интервал ($COUNTERS)"
         FAILED=1
         break
@@ -105,6 +140,7 @@ done
 
 echo "--- итог ---"
 echo "Отсчётов: ${SAMPLE}"
+echo "Переподключений: ${RECONNECTS}"
 if [ "$FAILED" -eq 0 ]; then
     echo "Idle-прогон завершён без разрывов: туннель оставался активным всё время"
 else

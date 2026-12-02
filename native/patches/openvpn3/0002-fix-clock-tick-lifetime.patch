@@ -1,0 +1,33 @@
+Destroy the clock tick before the io context
+
+The ClientAPI destroyed the io context inside the destructor body, before
+the members were destroyed. The clock tick holds an asio timer bound to
+that context, so the timer was destroyed after the context it belongs to
+had already been freed. The timer destructor called into the freed
+service, which the undefined behaviour sanitizer reports as a member call
+on an object with an invalid vptr.
+
+The client state is destroyed at the end of every session, so the error
+appeared in the stress test on the macOS runner and aborted it.
+
+The clock tick is now reset before the io context is deleted, so the timer
+is destroyed while its context is still alive. The parent link is already
+detached at that point, so the pending handler does not call back into the
+destroyed client.
+
+diff --git a/client/ovpncli.cpp b/client/ovpncli.cpp
+index 2f4a0e1e..6f0a2b7c 100644
+--- a/client/ovpncli.cpp
++++ b/client/ovpncli.cpp
+@@ -506,6 +506,11 @@ namespace Private {
+         remote_override.detach_from_parent();
+         if (clock_tick)
+             clock_tick->detach_from_parent();
++        // Таймер такта связан с io_context: разрушать его нужно, пока
++        // контекст жив. Иначе деструктор таймера обращается к уже
++        // освобождённому контексту, что санитайзер ловит как вызов по
++        // невалидному указателю на объект.
++        clock_tick.reset();
+         if (stats)
+             stats->detach_from_parent();
+         if (events)

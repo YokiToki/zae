@@ -627,6 +627,38 @@ Java_io_github_yokitoki_zae_tv_native_ZaeNative_sessionStats(JNIEnv* env, jclass
     });
 }
 
+JNIEXPORT jlongArray JNICALL
+Java_io_github_yokitoki_zae_tv_native_ZaeNative_sessionTransportStats(JNIEnv* env, jclass,
+                                                                      jstring sessionId) {
+    return guarded(env, [&]() -> jlongArray {
+        const JniChars id(env, sessionId);
+
+        std::shared_ptr<zae::core::Session> session;
+        {
+            std::lock_guard<std::mutex> lock(registry().mutex);
+            session = registry().manager.session(id.str());
+        }
+
+        const auto stats = session ? session->transportStats() : zae::core::TransportStats{};
+
+        // Порядок значений: входящие байты, исходящие байты, входящие пакеты,
+        // исходящие пакеты, миллисекунды с последнего пакета сервера.
+        // Последнее значение отрицательное, пока сервер не прислал ни одного
+        // пакета либо ядро не может его определить.
+        const jlong values[5] = {static_cast<jlong>(stats.bytesIn),
+                                 static_cast<jlong>(stats.bytesOut),
+                                 static_cast<jlong>(stats.packetsIn),
+                                 static_cast<jlong>(stats.packetsOut),
+                                 static_cast<jlong>(stats.idleMillis)};
+        jlongArray result = env->NewLongArray(5);
+        if (result == nullptr) {
+            return nullptr;
+        }
+        env->SetLongArrayRegion(result, 0, 5, values);
+        return result;
+    });
+}
+
 JNIEXPORT jobjectArray JNICALL
 Java_io_github_yokitoki_zae_tv_native_ZaeNative_pollEvents(JNIEnv* env, jclass,
                                                             jstring sessionId) {
