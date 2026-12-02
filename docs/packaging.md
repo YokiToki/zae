@@ -34,10 +34,10 @@ Core по лицензии MPL-2.0.
 
 | Артефакт | Поле | Текущее значение | Где задано |
 |---|---|---|---|
-| Android | `versionCode` | 1 | `androidApp/build.gradle.kts` → `defaultConfig` |
-| Android | `versionName` | 0.1.0 | `androidApp/build.gradle.kts` → `defaultConfig` |
-| Проект | `version` | 0.1.0 | корневой `build.gradle.kts` (`allprojects`) |
-| macOS | `packageVersion` | 0.1.0 | `desktopApp/build.gradle.kts` → `compose.desktop.application` |
+| Android | `versionCode` | 1 | `gradle.properties` → `zae.build` |
+| Android | `versionName` | 0.1.0 | `gradle.properties` → `zae.version` |
+| Проект | `version` | 0.1.0 | `gradle.properties` → `zae.version` |
+| macOS | `packageVersion` | 0.1.0 | `gradle.properties` → `zae.version` |
 
 Правила:
 
@@ -46,10 +46,13 @@ Core по лицензии MPL-2.0.
 * `versionName` — semver без префикса `v`: `MAJOR.MINOR.PATCH`.
 * Тег релиза в GitHub совпадает с `versionName` с префиксом `v`
   (например, `v0.1.0`).
-* Перед релизом значения во всех перечисленных местах должны быть
-  согласованы. На текущем этапе `version` в корневом `build.gradle.kts`,
-  `versionName` в `androidApp` и `packageVersion` в `desktopApp` совпадают
-  (`0.1.0`); при изменении версии их нужно править одновременно.
+* Единственный источник версии — `gradle.properties`: свойства `zae.version`
+  и `zae.build`. Модули читают их через `providers.gradleProperty(...)`,
+  поэтому версия не дублируется в build-файлах и не может в них
+  разойтись. Значения `versionName`, `version` и `packageVersion` приходят
+  из `zae.version`, а `versionCode` — из `zae.build`.
+* Перед релизом нужно увеличить `zae.build` в `gradle.properties`: без
+  этого Android не примет обновление поверх уже установленного пакета.
 
 ---
 
@@ -128,13 +131,17 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg)
             packageName = "ZAE"
-            packageVersion = "0.1.0"
+            packageVersion = zaeSemver
             description = "ZAE — OpenVPN client"
             vendor = "YokiToki"
         }
     }
 }
 ```
+
+Значение `zaeSemver` берётся из свойства `zae.version` в
+`gradle.properties` — это единственный источник версии, поэтому в
+build-файле она не дублируется.
 
 Команды:
 
@@ -342,8 +349,8 @@ sha256sum -c SHA256SUMS        # Linux
   `./native/build/macos-arm64/core/zae_smoke_test` — все проверки пройдены;
 * E2E-набор на реальном OpenVPN-сервере — пройден;
 * выравнивание 16 КБ (`zipalign -c -P 16 4`) — пройдено;
-* версии согласованы между `versionCode`, `versionName`, `version` и
-  `packageVersion`, тег совпадает с `versionName`;
+* версия взята из `gradle.properties`: `zae.version` и `zae.build`
+  согласованы, а тег совпадает с `zae.version`;
 * `SHA256SUMS` сформирован и проверен;
 * в релиз включены исходники ядра и файлы `LICENSE` / `NOTICE`.
 
