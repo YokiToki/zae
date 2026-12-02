@@ -1,0 +1,88 @@
+name: 'Настройка Android SDK'
+description: >
+  Готовит Android SDK в образе GitHub-hosted runner: добавляет cmdline-tools
+  в PATH, принимает лицензии и устанавливает нужные пакеты.
+
+# Образ ubuntu-24.04 уже содержит Android SDK, NDK и CMake, но каталог
+# cmdline-tools не добавлен в PATH: путь задаётся здесь явно.
+#
+# Отдельное действие android-actions/setup-android не используется: оно
+# запрашивает у Google пакет «tools», который больше не публикуется, и
+# на этом падает весь job.
+
+inputs:
+  ndk:
+    description: 'Версия NDK, которую требует проект'
+    required: false
+    default: '28.0.13004108'
+  cmake:
+    description: 'Версия CMake, которую требует AGP'
+    required: false
+    default: '3.22.1'
+  build-tools:
+    description: 'Версия build-tools (пустая строка — не устанавливать)'
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Подключение cmdline-tools и приём лицензий
+      shell: bash
+      run: |
+        set -euo pipefail
+
+        SDKMANAGER=""
+        for candidate in \
+          "${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" \
+          "${ANDROID_SDK_ROOT}"/cmdline-tools/*/bin/sdkmanager; do
+          if [ -x "${candidate}" ]; then
+            SDKMANAGER="${candidate}"
+            break
+          fi
+        done
+
+        # Запасной путь: раскладка cmdline-tools в образе может отличаться.
+        if [ -z "${SDKMANAGER}" ]; then
+          SDKMANAGER="$(find "${ANDROID_SDK_ROOT}" -maxdepth 5 \
+            -name sdkmanager -type f -perm -u+x 2>/dev/null | sort | head -n 1)"
+        fi
+
+        if [ -z "${SDKMANAGER}" ]; then
+          echo "ОШИБКА: sdkmanager не найден в ${ANDROID_SDK_ROOT}"
+          exit 1
+        fi
+
+        echo "Используем sdkmanager: ${SDKMANAGER}"
+        echo "${SDKMANAGER%/*}" >> "${GITHUB_PATH}"
+
+        # Лицензии принимаются заранее: без этого установка пакетов
+        # прерывается на запросе согласия.
+        yes | "${SDKMANAGER}" --licenses > /dev/null 2>&1 || true
+
+    - name: Установка пакетов
+      shell: bash
+      env:
+        NDK_VERSION: ${{ inputs.ndk }}
+        CMAKE_VERSION: ${{ inputs.cmake }}
+        BUILD_TOOLS: ${{ inputs.build-tools }}
+      run: |
+        set -euo pipefail
+
+        PACKAGES=("ndk;${NDK_VERSION}" "cmake;${CMAKE_VERSION}")
+        if [ -n "${BUILD_TOOLS}" ]; then
+          PACKAGES+=("build-tools;${BUILD_TOOLS}")
+        fi
+
+        sdkmanager "${PACKAGES[@]}"
+
+    - name: Проверка версии NDK
+      shell: bash
+      env:
+        NDK_VERSION: ${{ inputs.ndk }}
+      run: |
+        set -euo pipefail
+        ACTUAL="$(sed -n 's/^Pkg.Revision *= *//p' \
+          "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}/source.properties")"
+        echo "NDK: ${ACTUAL}"
+        test "${ACTUAL}" = "${NDK_VERSION}"

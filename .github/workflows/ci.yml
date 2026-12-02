@@ -93,19 +93,9 @@ jobs:
       # поэтому отдельное действие android-actions/setup-android не
       # используется: оно запрашивает у Google пакет «tools», который больше
       # не публикуется, и на этом падает весь job.
-      - name: Установка NDK и CMake
+      - name: Настройка Android SDK
         if: runner.os == 'Linux'
-        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1"
-
-      - name: Проверка версии NDK
-        if: runner.os == 'Linux'
-        run: |
-          set -euo pipefail
-          EXPECTED="28.0.13004108"
-          ACTUAL=$(sed -n 's/^Pkg.Revision *= *//p' \
-            "${ANDROID_SDK_ROOT}/ndk/${EXPECTED}/source.properties")
-          echo "NDK: ${ACTUAL}"
-          test "${ACTUAL}" = "${EXPECTED}"
+        uses: ./.github/actions/setup-android-sdk
 
       - name: Кэш Gradle
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -235,17 +225,8 @@ jobs:
       # действие android-actions/setup-android не используется: оно
       # запрашивает у Google пакет «tools», который больше не публикуется,
       # и на этом падает весь job.
-      - name: Установка NDK r28
-        run: sdkmanager "ndk;28.0.13004108"
-
-      - name: Проверка версии NDK
-        run: |
-          set -euo pipefail
-          EXPECTED="28.0.13004108"
-          ACTUAL=$(sed -n 's/^Pkg.Revision *= *//p' \
-            "${ANDROID_SDK_ROOT}/ndk/${EXPECTED}/source.properties")
-          echo "NDK: ${ACTUAL}"
-          test "${ACTUAL}" = "${EXPECTED}"
+      - name: Настройка Android SDK
+        uses: ./.github/actions/setup-android-sdk
 
       - name: Конфигурация
         working-directory: native
@@ -280,8 +261,10 @@ jobs:
       # Отдельное действие android-actions/setup-android не используется:
       # оно запрашивает у Google пакет «tools», который больше не
       # публикуется, и на этом падает весь job.
-      - name: Установка NDK, CMake и build-tools
-        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "build-tools;35.0.0"
+      - name: Настройка Android SDK
+        uses: ./.github/actions/setup-android-sdk
+        with:
+          build-tools: "35.0.0"
 
       - name: Сборка Android APK
         run: ./gradlew :androidApp:assembleRelease

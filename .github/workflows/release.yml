@@ -82,17 +82,10 @@ jobs:
       # Отдельное действие android-actions/setup-android не используется:
       # оно запрашивает у Google пакет «tools», который больше не
       # публикуется, и на этом падает весь job.
-      - name: Установка NDK, CMake и build-tools
-        run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "build-tools;35.0.0"
-
-      - name: Проверка версии NDK
-        run: |
-          set -euo pipefail
-          EXPECTED="28.0.13004108"
-          ACTUAL=$(sed -n 's/^Pkg.Revision *= *//p' \
-            "${ANDROID_SDK_ROOT}/ndk/${EXPECTED}/source.properties")
-          echo "NDK: ${ACTUAL}"
-          test "${ACTUAL}" = "${EXPECTED}"
+      - name: Настройка Android SDK
+        uses: ./.github/actions/setup-android-sdk
+        with:
+          build-tools: "35.0.0"
 
       - name: Сборка release APK
         run: ./gradlew :androidApp:assembleRelease
