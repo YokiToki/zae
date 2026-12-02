@@ -100,8 +100,8 @@ private fun hasSchema(path: String): Boolean = detectSchemaVersion(path) > 0L
  *
  * Используется для баз, созданных версией приложения, которая ещё не
  * выставляла `PRAGMA user_version`. Версия определяется по наличию
- * колонок: по одной таблице нельзя отличить схему версии 3 от версии 4,
- * а миграция поверх уже применённой упала бы.
+ * колонок и таблиц: по одной таблице нельзя отличить схему версии 3
+ * от версии 4, а миграция поверх уже применённой упала бы.
  *
  * @param path путь к файлу базы.
  * @return версия схемы: `0`, если схемы нет.
@@ -113,6 +113,7 @@ private fun detectSchemaVersion(path: String): Long = try {
         }
         when {
             !hasColumn(connection, "profile_metadata", "ipv6_allowed") -> 3L
+            !hasTable(connection, "paired_devices") -> 4L
             else -> ZaeDatabase.Schema.version
         }
     }

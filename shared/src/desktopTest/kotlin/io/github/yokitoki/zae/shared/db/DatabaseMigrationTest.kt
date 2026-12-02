@@ -35,6 +35,7 @@ class DatabaseMigrationTest {
 
         assertTrue(hasTable("profile_metadata"))
         assertTrue(hasColumn("profile_metadata", "ipv6_allowed"))
+        assertTrue(hasTable("paired_devices"))
         assertEquals(ZaeDatabase.Schema.version, readUserVersion())
     }
 
@@ -64,10 +65,45 @@ class DatabaseMigrationTest {
         assertEquals(ZaeDatabase.Schema.version, readUserVersion())
     }
 
+    @Test
+    fun `база версии 4 мигрируется добавлением таблицы устройств`() {
+        // Версия 4: колонка настройки IPv6 уже есть, а таблицы
+        // сопряжённых устройств ещё нет.
+        createOldSchema(version = 4L, withIpv6Column = true, withPairedDevices = false)
+
+        openZaeDatabase(file.path)
+
+        assertTrue(hasTable("paired_devices"))
+        assertTrue(hasColumn("paired_devices", "revoked_at"))
+        assertEquals(ZaeDatabase.Schema.version, readUserVersion())
+    }
+
+    @Test
+    fun `после миграции список устройств работает`() {
+        createOldSchema(version = 4L, withIpv6Column = true, withPairedDevices = false)
+
+        val database = openZaeDatabase(file.path)
+        val store = SqlDelightPairedDeviceStore(database)
+        store.save(
+            io.github.yokitoki.zae.shared.pairing.PairedDevice(
+                deviceId = "device-1",
+                displayName = "ZAE TV",
+                pairedAt = 100L,
+            ),
+        )
+
+        assertEquals(1, store.all().size)
+        assertEquals("ZAE TV", store.find("device-1")?.displayName)
+    }
+
     /**
      * Создаёт базу в состоянии прошлой версии.
      */
-    private fun createOldSchema(version: Long = 0L, withIpv6Column: Boolean = true) {
+    private fun createOldSchema(
+        version: Long = 0L,
+        withIpv6Column: Boolean = true,
+        withPairedDevices: Boolean = false,
+    ) {
         DriverManager.getConnection("jdbc:sqlite:${file.path}").use { connection ->
             connection.createStatement().use { statement ->
                 statement.execute(
@@ -92,6 +128,18 @@ class DatabaseMigrationTest {
                 if (withIpv6Column) {
                     statement.execute(
                         "ALTER TABLE profile_metadata ADD COLUMN ipv6_allowed INTEGER NOT NULL DEFAULT 0",
+                    )
+                }
+                if (withPairedDevices) {
+                    statement.execute(
+                        """
+                        CREATE TABLE paired_devices (
+                            device_id TEXT NOT NULL PRIMARY KEY,
+                            display_name TEXT NOT NULL,
+                            paired_at INTEGER NOT NULL,
+                            revoked_at INTEGER
+                        )
+                        """.trimIndent(),
                     )
                 }
                 statement.execute("PRAGMA user_version = $version")

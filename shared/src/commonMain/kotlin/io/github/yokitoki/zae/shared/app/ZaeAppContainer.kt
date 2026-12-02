@@ -1,12 +1,15 @@
 package io.github.yokitoki.zae.shared.app
 
+import io.github.yokitoki.zae.shared.db.SqlDelightPairedDeviceStore
 import io.github.yokitoki.zae.shared.db.SqlDelightProfileMetadataStore
 import io.github.yokitoki.zae.shared.db.ZaeDatabase
 import io.github.yokitoki.zae.shared.engine.CoreDriver
 import io.github.yokitoki.zae.shared.engine.DefaultTunnelEngine
 import io.github.yokitoki.zae.shared.ovpn.ProfileImporter
 import io.github.yokitoki.zae.shared.ovpn.ProfileStorage
+import io.github.yokitoki.zae.shared.pairing.DeviceRevocationChecker
 import io.github.yokitoki.zae.shared.ui.state.ConnectionStateHolder
+import io.github.yokitoki.zae.shared.ui.state.PairingStateHolder
 import io.github.yokitoki.zae.shared.ui.state.ProfilesStateHolder
 import kotlinx.coroutines.CoroutineScope
 
@@ -53,10 +56,26 @@ class ZaeAppContainer(
         scope = scope,
     )
 
+    /**
+     * Хранилище сопряжённых устройств.
+     *
+     * Секретов здесь нет: только отпечаток устройства, имя и время
+     * сопряжения.
+     */
+    val pairedDeviceStore = SqlDelightPairedDeviceStore(database)
+
+    /** Состояние экрана сопряжения. */
+    val pairingHolder = PairingStateHolder(
+        store = pairedDeviceStore,
+        revocationChecker = DeviceRevocationChecker(pairedDeviceStore),
+        scope = scope,
+    )
+
     init {
         // Первичная загрузка: список профилей и состояние возможных
         // туннелей, оставшихся от прошлого запуска.
         profilesHolder.refresh()
         connectionHolder.restoreState()
+        pairingHolder.refresh()
     }
 }

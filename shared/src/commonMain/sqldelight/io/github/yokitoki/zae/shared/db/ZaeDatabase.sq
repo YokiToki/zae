@@ -27,3 +27,24 @@ INSERT INTO profile_import_log(profile_id, imported_at, source_name) VALUES (?, 
 
 selectImportLog:
 SELECT * FROM profile_import_log ORDER BY imported_at DESC;
+
+-- Запросы к списку сопряжённых устройств.
+--
+-- Секретов здесь нет: хранится только отпечаток устройства, имя и
+-- время сопряжения.
+
+selectAllPairedDevices:
+SELECT * FROM paired_devices ORDER BY paired_at DESC;
+
+selectPairedDevice:
+SELECT * FROM paired_devices WHERE device_id = ?;
+
+upsertPairedDevice:
+INSERT OR REPLACE INTO paired_devices(device_id, display_name, paired_at, revoked_at)
+VALUES (?, ?, ?, ?);
+
+revokePairedDevice:
+UPDATE paired_devices SET revoked_at = ? WHERE device_id = ?;
+
+deletePairedDevice:
+DELETE FROM paired_devices WHERE device_id = ?;

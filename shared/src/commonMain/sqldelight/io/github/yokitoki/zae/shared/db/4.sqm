@@ -1,0 +1,17 @@
+-- Переход со схемы версии 4 к версии 5.
+--
+-- В версии 4 не было списка сопряжённых устройств: отзыв устройства был
+-- невозможен, а пользователь не видел, с каких устройств он сопрягался.
+--
+-- Секретов здесь нет и быть не должно: хранится только отпечаток
+-- устройства, имя и время сопряжения. Код сопряжения и общий ключ
+-- живут только в памяти и не переживают перезапуск.
+
+CREATE TABLE paired_devices (
+    device_id TEXT NOT NULL PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    paired_at INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+
+CREATE INDEX paired_devices_revoked ON paired_devices(revoked_at);
