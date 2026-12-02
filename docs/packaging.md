@@ -6,6 +6,10 @@ Android APK для ручной установки, macOS DMG, требован�
 Core по лицензии MPL-2.0.
 
 Связанные документы: [`build.md`](build.md), [`testing.md`](testing.md),
+[`installation.md`](installation.md) (установка и обновление),
+[`requirements.md`](requirements.md) (системные требования и ограничения),
+[`rollback.md`](rollback.md) (процедура отката),
+[`changelog.md`](changelog.md) (описание релиза),
 [`../NOTICE`](../NOTICE).
 
 ---
@@ -214,6 +218,64 @@ compose.desktop {
    copyleft-лицензии) — файлы ядра не содержат уведомления
    «Incompatible With Secondary Licenses».
 
+### 5.1. Сборка архива исходников ядра
+
+Архив исходников собирается скриптом `tools/package-core-sources.sh`:
+
+```bash
+bash tools/package-core-sources.sh
+```
+
+Скрипт:
+
+1. проверяет, что подмодуль `native/openvpn3` инициализирован (иначе
+   завершается с ошибкой и подсказкой
+   `git submodule update --init --recursive`);
+2. определяет фактическую версию ядра (тег и коммит) в подмодуле;
+3. выгружает исходники командой
+   `git -C native/openvpn3 archive --format=tar --prefix=openvpn3-<версия>/ <коммит>`
+   — в архив попадает ровно состояние коммита, без мусора рабочего дерева;
+4. добавляет внутрь архива файл `CHANGES-ZAE.md` со списком изменений
+   относительно upstream-тега (`git diff --stat` и `git log`) и файл
+   `OPENVPN3-SOURCE-INFO.txt` с версией, коммитом и лицензией ядра;
+5. упаковывает всё в `dist/openvpn3-<версия>.tar.gz` (+ `.sha256`) и
+   печатает путь к архиву и его SHA-256.
+
+Если рабочее дерево подмодуля содержит незакоммиченные правки (например,
+изменения ZAE, попадающие в собираемый бинарник), скрипт предупреждает об
+этом и сохраняет их отдельным файлом `patches/zae-local-changes.patch` внутри
+архива — требование MPL-2.0 о публикации модифицированных исходников.
+
+Проверка состава архива:
+
+```bash
+tar -tf dist/openvpn3-release-3.11.8.tar.gz | grep '/CMakeLists.txt$'
+# openvpn3-release-3.11.8/CMakeLists.txt
+```
+
+### 5.2. Проверка согласованности версии ядра
+
+Версия ядра, указанная в `NOTICE`, должна совпадать с состоянием подмодуля.
+Проверка выполняется скриптом `tools/check-core-version.sh`:
+
+```bash
+bash tools/check-core-version.sh
+```
+
+Скрипт определяет фактический тег и коммит подмодуля, извлекает ожидаемые
+значения из `NOTICE` (раздел 2 — таблица «Тег»/«Коммит», раздел 4 — текст про
+зафиксированный тег) и сравнивает их. При расхождении он печатает обе
+версии и завершается с кодом `1`. Путь к `NOTICE` можно переопределить
+переменной окружения `ZAE_NOTICE_FILE` — это используется в тестах:
+
+```bash
+ZAE_NOTICE_FILE=/tmp/NOTICE.test bash tools/check-core-version.sh
+```
+
+Та же проверка выполняется в CI отдельным job'ом `core-version`
+(`.github/workflows/ci.yml`), то есть расхождение версий блокирует merge в
+`main` и публикацию релиза.
+
 ---
 
 ## 6. Структура релизных артефактов
@@ -224,17 +286,36 @@ compose.desktop {
 |---|---|---|
 | Android APK | `zae-<version>-android.apk` | релизный APK для sideload (после настройки подписи) |
 | macOS DMG | `ZAE-<version>.dmg` | подписанный (после M6) образ приложения |
+| Помощник macOS | `zae-helper` | привилегированный помощник (не подписан, без нотаризации) |
 | Исходники ядра | `openvpn3-release-3.11.8.tar.gz` | исходники OpenVPN 3 Core (MPL-2.0) |
 | Лицензии | `LICENSE`, `NOTICE` | лицензия проекта и уведомления |
 | Контрольные суммы | `SHA256SUMS` | суммы всех артефактов релиза |
 | Заметки | в описании релиза | изменения, известные ограничения, инструкции по установке и обновлению, процедура отката |
 
-Текущий workflow `.github/workflows/release.yml` публикует артефакты под
-именами, которые формируют AGP и `git submodule archive`: `*.apk` из
-`androidApp/build/outputs/apk/release/`, `*.dmg` из
-`desktopApp/build/compose/binaries/main/dmg/` и `openvpn3.tar.gz` с исходниками
-ядра. Приведённые выше целевые имена используются начиная с первого
-публичного релиза.
+Workflow `.github/workflows/release.yml` собирает эти файлы следующим образом:
+
+* job `android` — `./gradlew :androidApp:assembleRelease`, результат
+  переименовывается в `zae-<version>-android.apk`;
+* job `macos` — `./gradlew :native:buildNativeMacos` (ядро, помощник, JNI) и
+  `./gradlew :desktopApp:packageDistributionForCurrentOS`, результат
+  переименовывается в `ZAE-<version>.dmg`;
+* job `sources` — `tools/package-core-sources.sh`, архив исходников ядра;
+* job `checksums` — сводит артефакты в один каталог, генерирует `SHA256SUMS`
+  (суммы всех файлов релиза, включая `LICENSE` и `NOTICE`) и проверяет их
+  командой `sha256sum -c SHA256SUMS`;
+* job `publish` — загружает собранные файлы в GitHub Releases.
+
+Проверка целостности скачанного релиза:
+
+```bash
+shasum -a 256 -c SHA256SUMS   # macOS
+sha256sum -c SHA256SUMS        # Linux
+```
+
+Публикация выполняется только job'ом `publish`, который объявляет `needs` на
+все обязательные job'ы (`validate`, `core-version`, `android`, `macos`,
+`sources`, `checksums`) и выполняется при `if: success()` — падение любой
+обязательной проверки оставляет релиз неопубликованным.
 
 Дополнительно в описании релиза указываются: требования к системам (macOS 13+
 на Apple Silicon, Android minSdk 28), список известных проблем и процедура
@@ -248,6 +329,10 @@ compose.desktop {
 Релиз публикуется только при выполнении всех пунктов:
 
 * `openspec validate --all --strict` — без ошибок;
+* `bash tools/check-core-version.sh` — версия ядра в `NOTICE` совпадает с
+  состоянием подмодуля `native/openvpn3` (тег и коммит);
+* `bash tools/package-core-sources.sh` — архив исходников ядра собран, в
+  нём присутствует `CMakeLists.txt` ядра и список изменений;
 * `./gradlew build` — код 0;
 * `./gradlew :androidApp:assembleRelease` — APK собран; подпись релиза
   настроена (сейчас `signingConfigs` в `androidApp/build.gradle.kts` нет,
