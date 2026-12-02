@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import io.github.yokitoki.zae.shared.ReconnectDecision
 import io.github.yokitoki.zae.shared.ReconnectPolicy
@@ -809,8 +810,13 @@ class ZaeVpnService : VpnService() {
      * Имя хоста не принимается: адреса маршрутов всегда числовые, а разбор
      * имени потребовал бы обращения к DNS.
      *
+     * Класс `IpPrefix` появился в Android 13 (API 33), поэтому вызывать
+     * метод можно только начиная с этой версии — вызывающий код проверяет
+     * версию до обращения.
+     *
      * @return префикс либо null, если адрес не числовой.
      */
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private fun numericPrefix(address: String, prefixLength: Int): android.net.IpPrefix? = try {
         android.net.IpPrefix(java.net.InetAddress.getByName(address), prefixLength)
     } catch (e: java.net.UnknownHostException) {

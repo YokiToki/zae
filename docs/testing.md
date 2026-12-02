@@ -218,7 +218,8 @@ CI.
    * unit-тесты: `./gradlew :shared:desktopTest :androidApp:testDebugUnitTest`;
    * проверка выравнивания ELF под 16 КБ страницу памяти и
      `zipalign -c -P 16 4` для собранного APK.
-3. **Сборка на `macos-14`:**
+3. **Сборка на `macos-15`** (arm64-раннер; `macos-14` был Intel и выведен
+   из обращения 2 ноября 2026):
    * `./gradlew :native:buildNativeMacos`;
    * `./gradlew :desktopApp:packageDistributionForCurrentOS`;
    * native-тесты: `ctest --test-dir native/build/macos-arm64 --output-on-failure`

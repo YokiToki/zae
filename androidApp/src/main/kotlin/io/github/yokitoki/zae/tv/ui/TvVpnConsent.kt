@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.tv.R
 
@@ -31,6 +32,12 @@ internal fun rememberConsentRequest(
     val context = LocalContext.current
     var pendingProfile by remember { mutableStateOf<Profile?>(null) }
 
+    // Строка читается на этапе композиции: значение из LocalContext может
+    // устареть при смене конфигурации (например, при смене темы или
+    // локали), а ресурс, прочитанный через stringResource, обновляется
+    // вместе с композицией.
+    val consentRequiredMessage = stringResource(R.string.tv_error_vpn_consent_required)
+
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
@@ -39,7 +46,7 @@ internal fun rememberConsentRequest(
         if (result.resultCode == Activity.RESULT_OK && profile != null) {
             controller.connect(profile)
         } else {
-            controller.showMessage(context.getString(R.string.tv_error_vpn_consent_required))
+            controller.showMessage(consentRequiredMessage)
         }
     }
 

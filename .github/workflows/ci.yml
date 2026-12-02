@@ -9,7 +9,10 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Отменять предыдущий прогон нельзя: падение одного job'а (например,
+  # ubuntu) убивало macOS-job, и результаты его проверок терялись.
+  # Пайплайн намеренно ждёт все задачи: успех определяется по всем job'ам.
+  cancel-in-progress: false
 
 env:
   GRADLE_OPTS: -Dorg.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8
@@ -22,12 +25,14 @@ jobs:
     name: OpenSpec (валидация спецификаций)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
-      - uses: actions/setup-node@v4
+      # Кэш npm не включается: в репозитории нет package.json и lock-файла,
+      # а setup-node с cache: npm падает с ошибкой «Dependencies lock file is
+      # not found». OpenSpec устанавливается глобально и кэшировать нечего.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: "22"
-          cache: npm
 
       - name: Установка OpenSpec
         run: npm install -g @fission-ai/openspec
@@ -40,35 +45,70 @@ jobs:
           openspec list --json
           openspec list --specs
 
+  core-version:
+    name: Версия ядра (NOTICE ↔ подмодуль)
+    runs-on: ubuntu-latest
+    steps:
+      # Подмодуль с исходниками ядра нужен, чтобы узнать фактическую версию.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          submodules: recursive
+
+      # Теги подмодуля нужны для определения версии ядра: при неглубоком
+      # клонировании они могут отсутствовать.
+      - name: Получение тегов подмодуля
+        run: git -C native/openvpn3 fetch --tags --force --quiet origin
+
+      # Проверка падает с кодом 1, если версия ядра в NOTICE (тег и коммит)
+      # не совпадает с состоянием подмодуля native/openvpn3.
+      - name: Проверка согласованности версии ядра
+        run: bash tools/check-core-version.sh
+
   gradle:
     name: Gradle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-14]
+        # macos-15 — arm64-раннер для публичных репозиториев. macos-14 был
+        # Intel и выведен из обращения 2 ноября 2026; кроме того, нативный
+        # слой собирается только под arm64 (native/cmake/toolchains/macos.cmake).
+        os: [ubuntu-latest, macos-15]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: recursive
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
 
       # Модуль androidApp собирает нативную библиотеку libzae.so через AGP,
-      # поэтому в CI нужен NDK и CMake той же версии, что и в gradle/libs.versions.toml.
-      - name: Android SDK, NDK и CMake
-        uses: android-actions/setup-android@v3
-
+      # поэтому в CI нужен NDK той же версии, что и в gradle/libs.versions.toml.
+      #
+      # Android SDK, NDK и CMake уже установлены в образе ubuntu-24.04,
+      # поэтому отдельное действие android-actions/setup-android не
+      # используется: оно запрашивает у Google пакет «tools», который больше
+      # не публикуется, и на этом падает весь job.
       - name: Установка NDK и CMake
+        if: runner.os == 'Linux'
         run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1"
 
+      - name: Проверка версии NDK
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          EXPECTED="28.0.13004108"
+          ACTUAL=$(sed -n 's/^Pkg.Revision *= *//p' \
+            "${ANDROID_SDK_ROOT}/ndk/${EXPECTED}/source.properties")
+          echo "NDK: ${ACTUAL}"
+          test "${ACTUAL}" = "${EXPECTED}"
+
       - name: Кэш Gradle
-        uses: actions/cache@v4
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: |
             ~/.gradle/caches
@@ -83,9 +123,15 @@ jobs:
       - name: Тесты
         run: ./gradlew allTests --stacktrace
 
+      # Версия собираемого пакета вычисляется из zae.version и хеша
+      # коммита: расхождение с ожидаемым форматом означает, что сборка
+      # версии сломана.
+      - name: Проверка вычисленной версии
+        run: ./gradlew :shared:printVersion
+
       - name: Отчёты
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-reports-${{ matrix.os }}
           path: |
@@ -96,9 +142,9 @@ jobs:
 
   native-macos:
     name: Нативный слой (macOS arm64)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: recursive
 
@@ -126,9 +172,9 @@ jobs:
 
   native-sanitizers:
     name: Нативный слой (санитайзеры и стресс-тест)
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: recursive
 
@@ -175,7 +221,7 @@ jobs:
     name: Нативный слой (Android arm64-v8a)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           submodules: recursive
 
@@ -185,11 +231,21 @@ jobs:
           sudo apt-get install -y cmake ninja-build
           cmake --version
 
-      - name: Android SDK и NDK
-        uses: android-actions/setup-android@v3
-
+      # Android SDK и NDK присутствуют в образе ubuntu-24.04, отдельное
+      # действие android-actions/setup-android не используется: оно
+      # запрашивает у Google пакет «tools», который больше не публикуется,
+      # и на этом падает весь job.
       - name: Установка NDK r28
         run: sdkmanager "ndk;28.0.13004108"
+
+      - name: Проверка версии NDK
+        run: |
+          set -euo pipefail
+          EXPECTED="28.0.13004108"
+          ACTUAL=$(sed -n 's/^Pkg.Revision *= *//p' \
+            "${ANDROID_SDK_ROOT}/ndk/${EXPECTED}/source.properties")
+          echo "NDK: ${ACTUAL}"
+          test "${ACTUAL}" = "${EXPECTED}"
 
       - name: Конфигурация
         working-directory: native
@@ -208,21 +264,22 @@ jobs:
     runs-on: ubuntu-latest
     needs: [gradle]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           # Подмодуль с исходниками ядра OpenVPN 3 Core нужен для сборки libzae.so.
           submodules: recursive
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
 
-      - name: Android SDK, NDK и CMake
-        uses: android-actions/setup-android@v3
-
+      # Android SDK, NDK и CMake присутствуют в образе ubuntu-24.04.
+      # Отдельное действие android-actions/setup-android не используется:
+      # оно запрашивает у Google пакет «tools», который больше не
+      # публикуется, и на этом падает весь job.
       - name: Установка NDK, CMake и build-tools
         run: sdkmanager "ndk;28.0.13004108" "cmake;3.22.1" "build-tools;35.0.0"
 
@@ -247,7 +304,7 @@ jobs:
           "$ZIPALIGN" -c -P 16 4 "$APK"
 
       - name: Публикация артефактов
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: android-apk
           path: androidApp/build/outputs/apk/release/*.apk
