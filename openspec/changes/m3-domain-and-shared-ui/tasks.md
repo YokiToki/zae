@@ -23,11 +23,11 @@
 
 ## 4. Engine API и жизненный цикл сессии
 
-- [ ] 4.1 Определить публичный Engine API в `shared/commonMain`: `TunnelSession(id, profileId, state, stats, authChallenge)`, `suspend connect(): SessionId`, `respondToAuth`, `cancelAuth`, `restoreState()`; проверить: контракт собирается в `commonMain` и покрыт компиляционным тестом-обвязкой; проверка — `./gradlew :shared:compileKotlinDesktop` проходит
-- [ ] 4.2 Реализовать реализацию Engine API поверх нативного слоя `native/core` (Session/SessionManager/EventStream) с корректным пробросом состояний и статистики; проверить: события EventStream корректно транслируются в `TunnelState`; проверка — интеграционный тест с фейковым источником событий проходит
-- [ ] 4.3 Реализовать обработку запросов аутентификации: `respondToAuth` с username/password, динамическим OTP и статическим challenge, а также `cancelAuth`; проверка: успешный ответ снимает состояние `authenticating`, отмена приводит к `error` с типизированной причиной; проверка — `AuthFlowTest` проходит
-- [ ] 4.4 Реализовать `restoreState()` — восстановление состояния сессии после переподключения UI (закрытие окна приложения, перезапуск процесса); проверка: после `restoreState()` UI показывает актуальное состояние туннеля без повторного `connect()`; проверка — `RestoreStateTest` проходит
-- [ ] 4.5 Реализовать корректное завершение сессии: остановка туннеля, освобождение ресурсов, сброс статистики; проверка: повторный `connect()` после `disconnect()` на том же профиле проходит без ошибок; проверка — `SessionLifecycleTest` проходит
+- [x] 4.1 Определить публичный Engine API в `shared/commonMain`: `TunnelSession(id, profileId, state, stats, authChallenge)`, `suspend connect(): SessionId`, `respondToAuth`, `cancelAuth`, `restoreState()`; проверить: контракт собирается в `commonMain` и покрыт компиляционным тестом-обвязкой; проверка — `./gradlew :shared:compileKotlinDesktop` проходит
+- [x] 4.2 Реализовать реализацию Engine API поверх нативного слоя `native/core` (Session/SessionManager/EventStream) с корректным пробросом состояний и статистики; проверить: события EventStream корректно транслируются в `TunnelState`; проверка — интеграционный тест с фейковым источником событий проходит
+- [x] 4.3 Реализовать обработку запросов аутентификации: `respondToAuth` с username/password, динамическим OTP и статическим challenge, а также `cancelAuth`; проверка: успешный ответ снимает состояние `authenticating`, отмена приводит к `error` с типизированной причиной; проверка — `AuthFlowTest` проходит
+- [x] 4.4 Реализовать `restoreState()` — восстановление состояния сессии после переподключения UI (закрытие окна приложения, перезапуск процесса); проверка: после `restoreState()` UI показывает актуальное состояние туннеля без повторного `connect()`; проверка — `RestoreStateTest` проходит
+- [x] 4.5 Реализовать корректное завершение сессии: остановка туннеля, освобождение ресурсов, сброс статистики; проверка: повторный `connect()` после `disconnect()` на том же профиле проходит без ошибок; проверка — `SessionLifecycleTest` проходит
 
 ## 5. Общая дизайн-система
 
