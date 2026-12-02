@@ -49,3 +49,6 @@ native/openvpn3/deps/
 # Python
 __pycache__/
 *.pyc
+
+# Kotlin
+.kotlin/
