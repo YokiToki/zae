@@ -103,3 +103,64 @@ val renameDmg by tasks.registering {
 tasks.matching { it.name == "packageDmg" }.configureEach {
     finalizedBy(renameDmg)
 }
+
+// Доступ к локальной сети на macOS 15 и новее.
+//
+// Приложение обнаруживает соседние устройства по mDNS и поднимает веб-сервер
+// для передачи файла конфигурации. Обе операции обращаются к локальной сети,
+// поэтому macOS 15 запрашивает у пользователя разрешение и блокирует доступ,
+// если в Info.plist нет ключа NSLocalNetworkUsageDescription.
+//
+// Compose Multiplatform не умеет дописывать произвольные ключи в Info.plist,
+// поэтому ключи добавляются в собранный пакет после createDistributable и до
+// упаковки в DMG.
+val macosInfoPlist by tasks.registering {
+    group = "compose desktop (native)"
+    description = "Добавляет в Info.plist ключи доступа к локальной сети (macOS 15+)."
+    dependsOn("createDistributable")
+
+    val appDirectory = layout.buildDirectory.dir("compose/binaries/main/app/ZAE.app")
+    val plistBuddy = "/usr/libexec/PlistBuddy"
+    val localNetworkUsage =
+        "ZAE ищет соседние устройства в локальной сети, чтобы сопоставить их " +
+            "без ввода адреса, и поднимает локальный веб-сервер для передачи " +
+            "файла конфигурации."
+
+    doLast {
+        val plist = appDirectory.get().asFile.resolve("Contents/Info.plist")
+        if (!plist.isFile) {
+            logger.warn("Info.plist не найден: ${plist.absolutePath}")
+            return@doLast
+        }
+        if (!File(plistBuddy).canExecute()) {
+            logger.warn("PlistBuddy не найден: ${plistBuddy}")
+            return@doLast
+        }
+
+        // Ключи добавляются с заменой: повторный прогон не должен оставлять
+        // старые значения. PlistBuddy требует существующий ключ для Set, а
+        // Delete ругается на отсутствующий, поэтому удаление выполняется
+        // отдельно и его ошибка не считается сбоем.
+        fun plistBuddy(command: String, ignoreFailure: Boolean = false) {
+            val process =
+                ProcessBuilder(plistBuddy, "-c", command, plist.absolutePath).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            val exitCode = process.waitFor()
+            if (exitCode != 0 && !ignoreFailure) {
+                throw GradleException("PlistBuddy не выполнил команду «${command}»: ${output.trim()}")
+            }
+        }
+
+        plistBuddy("Delete :NSLocalNetworkUsageDescription", ignoreFailure = true)
+        plistBuddy("Add :NSLocalNetworkUsageDescription string ${localNetworkUsage}")
+        plistBuddy("Delete :NSBonjourServices", ignoreFailure = true)
+        plistBuddy("Add :NSBonjourServices array")
+        plistBuddy("Add :NSBonjourServices:0 string _zae._tcp")
+
+        logger.lifecycle("В Info.plist добавлены ключи доступа к локальной сети")
+    }
+}
+
+tasks.matching { it.name == "packageDmg" }.configureEach {
+    dependsOn(macosInfoPlist)
+}
