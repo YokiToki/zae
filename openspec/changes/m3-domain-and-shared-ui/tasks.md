@@ -2,17 +2,17 @@
 
 ## 1. Доменная модель и модель профиля
 
-- [ ] 1.1 Определить в `shared/commonMain` доменные типы: `Profile`, `ProfileId`, `TunnelType` (full/split), `RemoteEndpoint`, `ProfileMetadata`; проверить: типы собраны и доступны из `commonMain`, а в `shared/commonTest` написан тест на создание профиля с дефолтами; проверка — `./gradlew :shared:desktopTest --tests "*ProfileModelTest"` проходит
-- [ ] 1.2 Реализовать модель состояния соединения `TunnelState` (idle, connecting, authenticating, connected, disconnecting, error) и переходы между состояниями как чистые функции; проверить: тест перебирает все допустимые переходы и отклоняет недопустимые; проверка — `./gradlew :shared:desktopTest --tests "*TunnelStateTest"` проходит
-- [ ] 1.3 Зафиксировать инварианты туннелей: не более одного full-tunnel в любой момент времени, остальные — split-tunnel; проверить: при попытке поднять второй full-tunnel домен возвращает типизированную ошибку `MultipleFullTunnelError`; проверка — тест `MultipleFullTunnelTest` в `shared/commonTest` проходит
-- [ ] 1.4 Описать модель запроса аутентификации `AuthChallenge` с типами `username-password`, `dynamic` (OTP) и `static`; проверить: модель сериализуется и десериализуется без потери полей через kotlinx-serialization; проверка — round-trip тест в `shared/commonTest` проходит
+- [x] 1.1 Определить в `shared/commonMain` доменные типы: `Profile`, `ProfileId`, `TunnelType` (full/split), `RemoteEndpoint`, `ProfileMetadata`; проверить: типы собраны и доступны из `commonMain`, а в `shared/commonTest` написан тест на создание профиля с дефолтами; проверка — `./gradlew :shared:desktopTest --tests "*ProfileModelTest"` проходит
+- [x] 1.2 Реализовать модель состояния соединения `TunnelState` (idle, connecting, authenticating, connected, disconnecting, error) и переходы между состояниями как чистые функции; проверить: тест перебирает все допустимые переходы и отклоняет недопустимые; проверка — `./gradlew :shared:desktopTest --tests "*TunnelStateTest"` проходит
+- [x] 1.3 Зафиксировать инварианты туннелей: не более одного full-tunnel в любой момент времени, остальные — split-tunnel; проверить: при попытке поднять второй full-tunnel домен возвращает типизированную ошибку `MultipleFullTunnelError`; проверка — тест `MultipleFullTunnelTest` в `shared/commonTest` проходит
+- [x] 1.4 Описать модель запроса аутентификации `AuthChallenge` с типами `username-password`, `dynamic` (OTP) и `static`; проверить: модель сериализуется и десериализуется без потери полей через kotlinx-serialization; проверка — round-trip тест в `shared/commonTest` проходит
 
 ## 2. Парсер .ovpn и allowlist директив
 
-- [ ] 2.1 Реализовать Kotlin-парсер `.ovpn`, извлекающий только метаданные (имя профиля, remote-хосты, порт, протокол, шифры, наличие `auth-user-pass`, `static-challenge`, `comp-lzo`, `route`/`redirect-gateway`); проверить: парсер не возвращает значения секретов и не разбирает тело сертификатов; проверка — тест `OvpnMetadataParserTest` в `shared/commonTest` проходит
-- [ ] 2.2 Определить allowlist директив: разрешённый набор, отклонение неизвестных и опасных директив (`script-security`, внешние `ca`/`cert`/`key` с путями), лимиты на размер файла и число строк; проверить: тест на каждый запрещённый класс директив возвращает `UnsupportedDirectiveError`; проверка — `./gradlew :shared:desktopTest --tests "*DirectiveAllowlistTest"` проходит
-- [ ] 2.3 Реализовать поток импорта профиля: копирование в приватный каталог, права `0700`/`0600`, сохранение метаданных, обработка дубликатов; проверить: после импорта файл имеет права `0600`, каталог — `0700`; проверка — тест `ProfileImportStorageTest` на desktop-платформе проходит
-- [ ] 2.4 Реализовать удаление и переименование профиля с корректной очисткой приватного хранилища; проверить: после удаления файла `.ovpn` на диске не остаётся; проверка — тест `ProfileDeletionTest` проходит
+- [x] 2.1 Реализовать Kotlin-парсер `.ovpn`, извлекающий только метаданные (имя профиля, remote-хосты, порт, протокол, шифры, наличие `auth-user-pass`, `static-challenge`, `comp-lzo`, `route`/`redirect-gateway`); проверить: парсер не возвращает значения секретов и не разбирает тело сертификатов; проверка — тест `OvpnMetadataParserTest` в `shared/commonTest` проходит
+- [x] 2.2 Определить allowlist директив: разрешённый набор, отклонение неизвестных и опасных директив (`script-security`, внешние `ca`/`cert`/`key` с путями), лимиты на размер файла и число строк; проверить: тест на каждый запрещённый класс директив возвращает `UnsupportedDirectiveError`; проверка — `./gradlew :shared:desktopTest --tests "*DirectiveAllowlistTest"` проходит
+- [x] 2.3 Реализовать поток импорта профиля: копирование в приватный каталог, права `0700`/`0600`, сохранение метаданных, обработка дубликатов; проверить: после импорта файл имеет права `0600`, каталог — `0700`; проверка — тест `ProfileImportStorageTest` на desktop-платформе проходит
+- [x] 2.4 Реализовать удаление и переименование профиля с корректной очисткой приватного хранилища; проверить: после удаления файла `.ovpn` на диске не остаётся; проверка — тест `ProfileDeletionTest` проходит
 
 ## 3. Хранение метаданных и политика секретов
 

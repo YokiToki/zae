@@ -5,6 +5,7 @@ plugins {
     alias(libs.plugins.androidKotlinMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
@@ -16,11 +17,21 @@ kotlin {
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)
         }
+
+        // Хост-тесты нужны, чтобы доменный код проверялся и на Android TV:
+        // `:shared:testDebugUnitTest`.
+        withHostTest {}
     }
 
     jvm("desktop")
 
     sourceSets {
+        // Общий код для обеих JVM-платформ: Android TV и macOS.
+        // Файловые операции одинаковы, дублировать их в двух модулях незачем.
+        val jvmShared by creating {
+            dependsOn(commonMain.get())
+        }
+
         commonMain.dependencies {
             implementation(compose.runtime)
             implementation(compose.foundation)
@@ -36,7 +47,9 @@ kotlin {
         androidMain.dependencies {
             implementation(libs.androidx.core.ktx)
         }
+        androidMain.get().dependsOn(jvmShared)
         val desktopMain by getting {
+            dependsOn(jvmShared)
             dependencies {
                 implementation(compose.desktop.currentOs)
                 implementation(libs.kotlinx.coroutines.swing)
