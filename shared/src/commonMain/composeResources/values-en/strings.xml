@@ -85,4 +85,6 @@
     <string name="pairing_enter_code">Enter the code</string>
     <string name="pairing_code_ready">The code is shown — enter it on the other device</string>
     <string name="pairing_select_device_hint">Select a device to pair with</string>
+    <string name="pairing_remove_action">Remove</string>
+    <string name="pairing_revoke_action">Revoke</string>
 </resources>

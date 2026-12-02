@@ -25,6 +25,10 @@ import androidx.compose.material3.Text
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.TunnelType
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.tunnel_type_full
+import io.github.yokitoki.zae.shared.resources.tunnel_type_split
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Карточка профиля.
@@ -106,7 +110,11 @@ fun TunnelTypeBadge(
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
-    val label = if (tunnelType == TunnelType.FULL) "Полный" else "Раздельный"
+    val label = if (tunnelType == TunnelType.FULL) {
+        stringResource(Res.string.tunnel_type_full)
+    } else {
+        stringResource(Res.string.tunnel_type_split)
+    }
     val shape = RoundedCornerShape(tokens.radii.full)
 
     Text(

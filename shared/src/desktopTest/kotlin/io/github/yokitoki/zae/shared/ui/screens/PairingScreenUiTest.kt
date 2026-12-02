@@ -11,9 +11,10 @@ import io.github.yokitoki.zae.shared.design.desktopZaeTokens
 import io.github.yokitoki.zae.shared.discovery.DiscoveredDevice
 import io.github.yokitoki.zae.shared.pairing.PairedDevice
 import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.pairing_revoke_action
 import io.github.yokitoki.zae.shared.resources.pairing_revoked
 import io.github.yokitoki.zae.shared.ui.state.PairingScreenState
-import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -53,13 +54,15 @@ class PairingScreenUiTest {
             ),
         )
 
+        var revokedLabel = ""
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
+                revokedLabel = stringResource(Res.string.pairing_revoked)
                 PairingScreen(state = state)
             }
         }
 
-        onNodeWithText(getString(Res.string.pairing_revoked)).assertIsDisplayed()
+        onNodeWithText(revokedLabel).assertIsDisplayed()
     }
 
     @Test
@@ -71,8 +74,12 @@ class PairingScreenUiTest {
             ),
         )
 
+        // Надпись кнопки берётся из того же ресурса, что и в компоненте:
+        // иначе проверка зависела бы от языка системы.
+        var revokeLabel = ""
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
+                revokeLabel = stringResource(Res.string.pairing_revoke_action)
                 PairingScreen(
                     state = state,
                     onRevoke = { deviceId -> revoked += deviceId },
@@ -80,7 +87,7 @@ class PairingScreenUiTest {
             }
         }
 
-        onAllNodesWithText("Отозвать")[0].performClick()
+        onAllNodesWithText(revokeLabel)[0].performClick()
 
         assertEquals(listOf("device-1"), revoked)
     }
@@ -141,7 +148,16 @@ class PairingScreenUiTest {
         }
 
         val texts = onAllNodesWithText("").fetchSemanticsNodes()
-        val forbidden = listOf("http", "https", "localhost", "127.0.0.1", "Браузер", "браузер")
+        val forbidden = listOf(
+            "http",
+            "https",
+            "localhost",
+            "127.0.0.1",
+            "Браузер",
+            "браузер",
+            "Browser",
+            "browser",
+        )
         assertTrue(forbidden.none { marker -> texts.any { it.config.toString().contains(marker) } })
     }
 }

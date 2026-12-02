@@ -22,6 +22,12 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.pairing.PairedDevice
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.pairing_remove_action
+import io.github.yokitoki.zae.shared.resources.pairing_revoke_action
+import io.github.yokitoki.zae.shared.resources.pairing_revoked
+import io.github.yokitoki.zae.shared.resources.pairing_status_paired
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Строка списка сопряжённых устройств.
@@ -67,7 +73,11 @@ fun PairedDeviceRow(
                 color = tokens.colors.onSurface,
             )
             Text(
-                text = if (device.isRevoked) "Отозвано" else "Сопряжено",
+                text = if (device.isRevoked) {
+                    stringResource(Res.string.pairing_revoked)
+                } else {
+                    stringResource(Res.string.pairing_status_paired)
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (device.isRevoked) tokens.colors.warning else tokens.colors.onSurfaceVariant,
             )
@@ -76,7 +86,7 @@ fun PairedDeviceRow(
         if (device.isRevoked) {
             onRemove?.let { action ->
                 Text(
-                    text = "Убрать",
+                    text = stringResource(Res.string.pairing_remove_action),
                     modifier = Modifier
                         .clickable(onClick = action)
                         .padding(tokens.spacing.small),
@@ -87,7 +97,7 @@ fun PairedDeviceRow(
         } else {
             onRevoke?.let { action ->
                 Text(
-                    text = "Отозвать",
+                    text = stringResource(Res.string.pairing_revoke_action),
                     modifier = Modifier
                         .clickable(onClick = action)
                         .padding(tokens.spacing.small),

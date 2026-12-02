@@ -85,4 +85,6 @@
     <string name="pairing_enter_code">Введите код</string>
     <string name="pairing_code_ready">Код показан — введите его на втором устройстве</string>
     <string name="pairing_select_device_hint">Выберите устройство для сопряжения</string>
+    <string name="pairing_remove_action">Убрать</string>
+    <string name="pairing_revoke_action">Отозвать</string>
 </resources>

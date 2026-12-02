@@ -19,7 +19,11 @@ import io.github.yokitoki.zae.shared.domain.RemoteEndpoint
 import io.github.yokitoki.zae.shared.domain.TransportProtocol
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.auth_code
+import io.github.yokitoki.zae.shared.resources.auth_password
+import io.github.yokitoki.zae.shared.resources.auth_username
 import io.github.yokitoki.zae.shared.resources.connect_button_cd_connected
+import io.github.yokitoki.zae.shared.resources.tunnel_type_split
 import io.github.yokitoki.zae.shared.engine.TunnelStats
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +33,10 @@ import kotlin.test.assertEquals
  *
  * Компоненты рендерятся настоящим Compose: так проверяется, что общий код
  * действительно рисуется и одинаково выглядит на обеих платформах.
+ *
+ * Ожидаемые надписи берутся из ресурсов, а не из строковых литералов:
+ * язык системы на машине разработчика и на раннере отличается, и проверка
+ * не должна зависеть от локали окружения.
  */
 @OptIn(ExperimentalTestApi::class)
 class SharedComponentsPreviewTest {
@@ -47,19 +55,23 @@ class SharedComponentsPreviewTest {
 
     @Test
     fun `карточка профиля помечает тип туннеля`() = runComposeUiTest {
+        var splitLabel = ""
         setContent {
             ZaeTheme(tokens = tvZaeTokens()) {
+                splitLabel = stringResource(Res.string.tunnel_type_split)
                 ProfileCard(profile = sampleProfile())
             }
         }
 
-        onNodeWithText("Раздельный").assertIsDisplayed()
+        onNodeWithText(splitLabel).assertIsDisplayed()
     }
 
     @Test
     fun `строка состояния показывает счётчики подключённого туннеля`() = runComposeUiTest {
+        var units = TrafficUnits(bytes = "", kilobytes = "", megabytes = "", gigabytes = "")
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
+                units = trafficUnits()
                 StatusRow(
                     state = TunnelState.CONNECTED,
                     stats = TunnelStats(bytesIn = 2048, bytesOut = 1024),
@@ -68,8 +80,10 @@ class SharedComponentsPreviewTest {
             }
         }
 
+        val expected = "${formatBytes(2048, units)} ↓   ${formatBytes(1024, units)} ↑"
+
         onNodeWithText("Подключено").assertIsDisplayed()
-        onNodeWithText("2 КБ ↓   1 КБ ↑").assertIsDisplayed()
+        onNodeWithText(expected).assertIsDisplayed()
     }
 
     @Test
@@ -104,8 +118,12 @@ class SharedComponentsPreviewTest {
 
     @Test
     fun `диалог аутентификации запрашивает логин и пароль`() = runComposeUiTest {
+        var usernameLabel = ""
+        var passwordLabel = ""
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
+                usernameLabel = stringResource(Res.string.auth_username)
+                passwordLabel = stringResource(Res.string.auth_password)
                 AuthDialog(
                     challenge = AuthChallenge.UsernamePassword(
                         prompt = "Введите логин и пароль",
@@ -117,14 +135,16 @@ class SharedComponentsPreviewTest {
         }
 
         onNodeWithText("Введите логин и пароль").assertIsDisplayed()
-        onNodeWithText("Логин").assertIsDisplayed()
-        onNodeWithText("Пароль").assertIsDisplayed()
+        onNodeWithText(usernameLabel).assertIsDisplayed()
+        onNodeWithText(passwordLabel).assertIsDisplayed()
     }
 
     @Test
     fun `экран одноразового кода запрашивает код`() = runComposeUiTest {
+        var codeLabel = ""
         setContent {
             ZaeTheme(tokens = desktopZaeTokens()) {
+                codeLabel = stringResource(Res.string.auth_code)
                 OtpScreen(
                     challenge = AuthChallenge.DynamicChallenge(
                         prompt = "Введите код из сообщения",
@@ -137,7 +157,7 @@ class SharedComponentsPreviewTest {
         }
 
         onNodeWithText("Введите код из сообщения").assertIsDisplayed()
-        onNodeWithText("Код").assertIsDisplayed()
+        onNodeWithText(codeLabel).assertIsDisplayed()
     }
 
     @Test
