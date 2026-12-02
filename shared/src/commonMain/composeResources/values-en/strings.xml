@@ -49,4 +49,9 @@
     <string name="diagnostics_mtu">MTU</string>
     <string name="diagnostics_dns">DNS</string>
     <string name="diagnostics_routes">Routes</string>
+    <!-- Единицы объёма трафика -->
+    <string name="unit_bytes">B</string>
+    <string name="unit_kilobytes">KB</string>
+    <string name="unit_megabytes">MB</string>
+    <string name="unit_gigabytes">GB</string>
 </resources>

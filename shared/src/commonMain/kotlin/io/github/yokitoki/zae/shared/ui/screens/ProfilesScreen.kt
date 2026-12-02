@@ -16,7 +16,12 @@ import androidx.compose.ui.Modifier
 import io.github.yokitoki.zae.shared.design.components.ProfileCard
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.Profile
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.screen_profiles_empty
+import io.github.yokitoki.zae.shared.resources.screen_profiles_empty_hint
+import io.github.yokitoki.zae.shared.resources.screen_profiles_import
 import io.github.yokitoki.zae.shared.ui.state.ProfilesScreenState
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Общий экран списка профилей.
@@ -37,11 +42,14 @@ fun ProfilesScreen(
     modifier: Modifier = Modifier,
     onImport: (() -> Unit)? = null,
     onDelete: ((Profile) -> Unit)? = null,
-    emptyTitle: String = "Профилей пока нет",
-    emptyHint: String = "Импортируйте файл .ovpn, чтобы начать",
-    importLabel: String = "Импортировать профиль",
+    emptyTitle: String? = null,
+    emptyHint: String? = null,
+    importLabel: String? = null,
 ) {
     val tokens = zaeTokens()
+    val title = emptyTitle ?: stringResource(Res.string.screen_profiles_empty)
+    val hint = emptyHint ?: stringResource(Res.string.screen_profiles_empty_hint)
+    val button = importLabel ?: stringResource(Res.string.screen_profiles_import)
 
     Column(
         modifier = modifier.fillMaxSize(),
@@ -49,8 +57,8 @@ fun ProfilesScreen(
     ) {
         if (state.isEmpty) {
             EmptyProfiles(
-                title = emptyTitle,
-                hint = emptyHint,
+                title = title,
+                hint = hint,
                 modifier = Modifier.fillMaxWidth(),
             )
         } else {
@@ -81,7 +89,7 @@ fun ProfilesScreen(
 
         if (onImport != null) {
             TextButton(onClick = onImport) {
-                Text(importLabel)
+                Text(button)
             }
         }
     }

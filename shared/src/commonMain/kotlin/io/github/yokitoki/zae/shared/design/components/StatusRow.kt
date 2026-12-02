@@ -18,6 +18,19 @@ import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.engine.TunnelStats
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.state_authenticating
+import io.github.yokitoki.zae.shared.resources.state_connected
+import io.github.yokitoki.zae.shared.resources.state_connecting
+import io.github.yokitoki.zae.shared.resources.state_disconnecting
+import io.github.yokitoki.zae.shared.resources.state_error
+import io.github.yokitoki.zae.shared.resources.state_idle
+import io.github.yokitoki.zae.shared.resources.unit_bytes
+import io.github.yokitoki.zae.shared.resources.unit_gigabytes
+import io.github.yokitoki.zae.shared.resources.unit_kilobytes
+import io.github.yokitoki.zae.shared.resources.unit_megabytes
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Строка состояния туннеля.
@@ -33,9 +46,11 @@ fun StatusRow(
     state: TunnelState,
     stats: TunnelStats,
     modifier: Modifier = Modifier,
-    stateLabel: String = state.defaultLabel(),
+    stateLabel: String? = null,
 ) {
     val tokens = zaeTokens()
+    val label = stateLabel ?: state.localizedLabel()
+    val units = trafficUnits()
 
     Row(
         modifier = modifier
@@ -54,13 +69,14 @@ fun StatusRow(
             verticalArrangement = Arrangement.spacedBy(tokens.spacing.extraSmall),
         ) {
             Text(
-                text = stateLabel,
+                text = label,
                 style = MaterialTheme.typography.titleMedium,
                 color = tokens.colors.onSurface,
             )
             if (state == TunnelState.CONNECTED) {
                 Text(
-                    text = "${formatBytes(stats.bytesIn)} ↓   ${formatBytes(stats.bytesOut)} ↑",
+                    text = "${formatBytes(stats.bytesIn, units)} ↓   " +
+                        "${formatBytes(stats.bytesOut, units)} ↑",
                     style = MaterialTheme.typography.bodyMedium,
                     color = tokens.colors.onSurfaceVariant,
                 )
@@ -110,26 +126,61 @@ private fun TunnelState.indicatorColor(success: Color, disconnected: Color): Col
 }
 
 /**
- * Текст состояния по умолчанию.
+ * Локализованный текст состояния туннеля.
  *
- * Общие компоненты показывают нейтральный текст; платформенные экраны
- * подставляют локализованный через `composeResources`.
+ * Тексты берутся из общих ресурсов, поэтому русский и английский варианты
+ * отличаются без правок платформенного кода.
  */
-internal fun TunnelState.defaultLabel(): String = when (this) {
-    TunnelState.IDLE -> "Отключено"
-    TunnelState.CONNECTING -> "Подключение"
-    TunnelState.AUTHENTICATING -> "Ожидание ввода"
-    TunnelState.CONNECTED -> "Подключено"
-    TunnelState.DISCONNECTING -> "Отключение"
-    TunnelState.ERROR -> "Ошибка"
+@Composable
+internal fun TunnelState.localizedLabel(): String = stringResource(labelResource())
+
+/**
+ * Ресурс с текстом состояния туннеля.
+ */
+internal fun TunnelState.labelResource(): StringResource = when (this) {
+    TunnelState.IDLE -> Res.string.state_idle
+    TunnelState.CONNECTING -> Res.string.state_connecting
+    TunnelState.AUTHENTICATING -> Res.string.state_authenticating
+    TunnelState.CONNECTED -> Res.string.state_connected
+    TunnelState.DISCONNECTING -> Res.string.state_disconnecting
+    TunnelState.ERROR -> Res.string.state_error
 }
 
 /**
- * Форматирует объём трафика.
+ * Единицы объёма трафика.
+ *
+ * @property bytes байты.
+ * @property kilobytes килобайты.
+ * @property megabytes мегабайты.
+ * @property gigabytes гигабайты.
  */
-fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes Б"
-    bytes < 1024 * 1024 -> "${bytes / 1024} КБ"
-    bytes < 1024L * 1024 * 1024 -> "${bytes / (1024 * 1024)} МБ"
-    else -> "${bytes / (1024L * 1024 * 1024)} ГБ"
+data class TrafficUnits(
+    val bytes: String,
+    val kilobytes: String,
+    val megabytes: String,
+    val gigabytes: String,
+)
+
+/**
+ * Возвращает единицы объёма трафика для текущего языка.
+ */
+@Composable
+fun trafficUnits(): TrafficUnits = TrafficUnits(
+    bytes = stringResource(Res.string.unit_bytes),
+    kilobytes = stringResource(Res.string.unit_kilobytes),
+    megabytes = stringResource(Res.string.unit_megabytes),
+    gigabytes = stringResource(Res.string.unit_gigabytes),
+)
+
+/**
+ * Форматирует объём трафика.
+ *
+ * @param bytes объём в байтах.
+ * @param units единицы измерения для текущего языка.
+ */
+fun formatBytes(bytes: Long, units: TrafficUnits): String = when {
+    bytes < 1024 -> "$bytes ${units.bytes}"
+    bytes < 1024 * 1024 -> "${bytes / 1024} ${units.kilobytes}"
+    bytes < 1024L * 1024 * 1024 -> "${bytes / (1024 * 1024)} ${units.megabytes}"
+    else -> "${bytes / (1024L * 1024 * 1024)} ${units.gigabytes}"
 }

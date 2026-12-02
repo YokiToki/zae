@@ -12,7 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import io.github.yokitoki.zae.shared.design.components.ConnectButton
 import io.github.yokitoki.zae.shared.design.components.StatusRow
-import io.github.yokitoki.zae.shared.design.components.defaultLabel
+import io.github.yokitoki.zae.shared.design.components.localizedLabel
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.ui.state.ConnectionScreenState
@@ -55,7 +55,7 @@ fun ConnectionScreen(
             StatusRow(
                 state = session.state,
                 stats = session.stats,
-                stateLabel = stateLabel ?: tunnelState.defaultLabel(),
+                stateLabel = stateLabel ?: tunnelState.localizedLabel(),
                 modifier = Modifier.fillMaxWidth(),
             )
         }

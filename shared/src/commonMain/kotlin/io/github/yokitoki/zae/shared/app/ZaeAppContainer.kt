@@ -52,4 +52,11 @@ class ZaeAppContainer(
         storage = storage,
         scope = scope,
     )
+
+    init {
+        // Первичная загрузка: список профилей и состояние возможных
+        // туннелей, оставшихся от прошлого запуска.
+        profilesHolder.refresh()
+        connectionHolder.restoreState()
+    }
 }

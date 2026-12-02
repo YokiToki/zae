@@ -22,6 +22,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.AuthChallenge
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.auth_cancel
+import io.github.yokitoki.zae.shared.resources.auth_code
+import io.github.yokitoki.zae.shared.resources.auth_code_confirm
+import io.github.yokitoki.zae.shared.resources.auth_password
+import io.github.yokitoki.zae.shared.resources.auth_submit
+import io.github.yokitoki.zae.shared.resources.auth_username
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Диалог ввода логина и пароля.
@@ -44,6 +52,10 @@ fun AuthDialog(
     val tokens = zaeTokens()
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    val usernameLabel = stringResource(Res.string.auth_username)
+    val passwordLabel = stringResource(Res.string.auth_password)
+    val submitLabel = stringResource(Res.string.auth_submit)
+    val cancelLabel = stringResource(Res.string.auth_cancel)
 
     AlertDialog(
         modifier = modifier,
@@ -64,7 +76,7 @@ fun AuthDialog(
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("Логин") },
+                        label = { Text(usernameLabel) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Text,
@@ -75,7 +87,7 @@ fun AuthDialog(
                 OutlinedTextField(
                     value = password,
                     onValueChange = { password = it },
-                    label = { Text("Пароль") },
+                    label = { Text(passwordLabel) },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(
@@ -94,12 +106,12 @@ fun AuthDialog(
         },
         confirmButton = {
             TextButton(onClick = { onSubmit(username, password) }) {
-                Text("Подключить")
+                Text(submitLabel)
             }
         },
         dismissButton = {
             TextButton(onClick = onCancel) {
-                Text("Отмена")
+                Text(cancelLabel)
             }
         },
     )
@@ -122,6 +134,9 @@ fun OtpScreen(
 ) {
     val tokens = zaeTokens()
     var code by remember { mutableStateOf("") }
+    val codeLabel = stringResource(Res.string.auth_code)
+    val confirmLabel = stringResource(Res.string.auth_code_confirm)
+    val cancelLabel = stringResource(Res.string.auth_cancel)
 
     AlertDialog(
         modifier = modifier,
@@ -143,7 +158,7 @@ fun OtpScreen(
                     onValueChange = { value ->
                         code = value.filter { it.isDigit() }.take(challenge.codeLength)
                     },
-                    label = { Text("Код") },
+                    label = { Text(codeLabel) },
                     singleLine = true,
                     visualTransformation = if (challenge.masked) {
                         PasswordVisualTransformation()
@@ -169,12 +184,12 @@ fun OtpScreen(
                 onClick = { onSubmit(code) },
                 enabled = code.length == challenge.codeLength,
             ) {
-                Text("Подтвердить")
+                Text(confirmLabel)
             }
         },
         dismissButton = {
             TextButton(onClick = onCancel) {
-                Text("Отмена")
+                Text(cancelLabel)
             }
         },
     )

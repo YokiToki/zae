@@ -12,8 +12,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import io.github.yokitoki.zae.shared.app.ZaeAppContainer
+import io.github.yokitoki.zae.shared.design.components.AuthDialog
+import io.github.yokitoki.zae.shared.design.components.OtpScreen
 import io.github.yokitoki.zae.shared.design.zaeTokens
-import io.github.yokitoki.zae.shared.domain.Profile
+import io.github.yokitoki.zae.shared.domain.AuthChallenge
+import io.github.yokitoki.zae.shared.domain.AuthResponse
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.state_connecting
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Общий домашний экран приложения.
@@ -36,6 +42,7 @@ fun ZaeHomeScreen(
     val errorMessage by container.connectionHolder.errorMessage.collectAsState()
     val isBusy by container.connectionHolder.isBusy.collectAsState()
 
+    val connectionState = container.connectionHolder.screenState()
     val activeSession = sessions.firstOrNull { it.state.isActive } ?: sessions.firstOrNull()
     val selectedProfile = profilesState.profiles
         .firstOrNull { it.id == profilesState.selectedProfileId }
@@ -68,7 +75,7 @@ fun ZaeHomeScreen(
                 verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
             ) {
                 ConnectionScreen(
-                    state = container.connectionHolder.screenState(),
+                    state = connectionState,
                     onToggle = {
                         val profile = selectedProfile
                         if (activeSession?.state?.isActive == true) {
@@ -81,7 +88,7 @@ fun ZaeHomeScreen(
 
                 if (isBusy) {
                     Text(
-                        text = "Подключение…",
+                        text = stringResource(Res.string.state_connecting),
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
                         color = tokens.colors.onSurfaceVariant,
                     )
@@ -96,5 +103,28 @@ fun ZaeHomeScreen(
                 color = tokens.colors.error,
             )
         }
+    }
+
+    // Запрос сервера на логин и пароль либо на код: окно общее, ввод
+    // платформенный.
+    val challenge = connectionState.challenge
+    if (challenge is AuthChallenge.DynamicChallenge) {
+        OtpScreen(
+            challenge = challenge,
+            onSubmit = { code ->
+                container.connectionHolder.respondToAuth(AuthResponse.DynamicCode(code))
+            },
+            onCancel = { container.connectionHolder.cancelAuth() },
+        )
+    } else if (challenge != null) {
+        AuthDialog(
+            challenge = challenge,
+            onSubmit = { username, password ->
+                container.connectionHolder.respondToAuth(
+                    AuthResponse.Credentials(username, password),
+                )
+            },
+            onCancel = { container.connectionHolder.cancelAuth() },
+        )
     }
 }

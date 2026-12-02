@@ -20,7 +20,13 @@ dependencies {
 
 android {
     namespace = "io.github.yokitoki.zae.tv"
-    compileSdk = libs.versions.android.compileSdk.get().toInt()
+    // Минорная версия 37.1 обязательна: библиотеки Compose 1.13 требуют
+    // android-37.1, и `:shared` публикует это требование в метаданных AAR.
+    compileSdk {
+        version = release(libs.versions.android.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+        }
+    }
 
     // Версия NDK, которой собирается нативная библиотека libzae.so.
     ndkVersion = libs.versions.android.ndk.get()

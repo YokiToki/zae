@@ -12,8 +12,22 @@ plugins {
 kotlin {
     android {
         namespace = "io.github.yokitoki.zae.shared"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        // Минорная версия нужна библиотекам Compose 1.13: они требуют
+        // android-37.1, а не android-37.0.
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
+
+        // В AGP 9 обработка ресурсов у KMP-библиотеки выключена по
+        // умолчанию ради скорости сборки. Без этого ресурсы Compose
+        // Multiplatform не попадают в AAR, и приложение падает в рантайме
+        // с MissingResourceException.
+        androidResources {
+            enable = true
+        }
 
         compilerOptions {
             jvmTarget.set(JvmTarget.JVM_17)

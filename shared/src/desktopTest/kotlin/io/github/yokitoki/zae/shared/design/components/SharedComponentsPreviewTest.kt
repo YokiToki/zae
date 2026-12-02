@@ -121,11 +121,12 @@ class SharedComponentsPreviewTest {
 
     @Test
     fun `форматирование трафика читаемо`() {
-        assertEquals("0 Б", formatBytes(0))
-        assertEquals("512 Б", formatBytes(512))
-        assertEquals("1 КБ", formatBytes(1024))
-        assertEquals("1 МБ", formatBytes(1024L * 1024))
-        assertEquals("1 ГБ", formatBytes(1024L * 1024 * 1024))
+        val units = TrafficUnits(bytes = "Б", kilobytes = "КБ", megabytes = "МБ", gigabytes = "ГБ")
+        assertEquals("0 Б", formatBytes(0, units))
+        assertEquals("512 Б", formatBytes(512, units))
+        assertEquals("1 КБ", formatBytes(1024, units))
+        assertEquals("1 МБ", formatBytes(1024L * 1024, units))
+        assertEquals("1 ГБ", formatBytes(1024L * 1024 * 1024, units))
     }
 
     @Test

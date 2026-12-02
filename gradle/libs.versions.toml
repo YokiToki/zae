@@ -1,8 +1,9 @@
 [versions]
 kotlin = "2.4.21"
-composeMultiplatform = "1.12.2"
+composeMultiplatform = "1.13.0"
 agp = "9.3.1"
 android-compileSdk = "37"
+android-compileSdkMinor = "1"
 android-minSdk = "28"
 android-targetSdk = "37"
 # Версия NDK для сборки нативной библиотеки libzae.so (lib/ внутри APK).
