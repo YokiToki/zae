@@ -68,4 +68,21 @@
     <string name="connect_button_cd_connected">Кнопка подключения. Туннель подключён. Нажмите, чтобы отключить.</string>
     <string name="connect_button_cd_disconnecting">Кнопка подключения. Идёт отключение.</string>
     <string name="connect_button_cd_error">Кнопка подключения. Не удалось подключиться.</string>
+    <string name="pairing_devices_title">Устройства</string>
+    <string name="pairing_code_hint">Введите этот код на втором устройстве</string>
+    <string name="pairing_empty">Нет сопряжённых устройств</string>
+    <string name="pairing_found_title">Найденные устройства</string>
+    <string name="pairing_paired_title">Сопряжённые устройства</string>
+    <string name="pairing_revoked">Отозвано</string>
+    <string name="pairing_status_paired">Сопряжено</string>
+    <string name="pairing_cancel">Отменить</string>
+    <string name="pairing_title">Сопряжение</string>
+    <string name="pairing_open_action">Сопрячьте устройство</string>
+    <string name="pairing_back_action">Назад</string>
+    <string name="pairing_permission_required">Разрешение на поиск соседних устройств не выдано</string>
+    <string name="pairing_permission_action">Выдать разрешение</string>
+    <string name="pairing_searching">Идёт поиск соседних устройств…</string>
+    <string name="pairing_enter_code">Введите код</string>
+    <string name="pairing_code_ready">Код показан — введите его на втором устройстве</string>
+    <string name="pairing_select_device_hint">Выберите устройство для сопряжения</string>
 </resources>

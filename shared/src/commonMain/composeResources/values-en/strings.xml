@@ -68,4 +68,21 @@
     <string name="connect_button_cd_connected">Connection button. Connected. Press to disconnect.</string>
     <string name="connect_button_cd_disconnecting">Connection button. Disconnecting.</string>
     <string name="connect_button_cd_error">Connection button. Connection failed.</string>
+    <string name="pairing_devices_title">Devices</string>
+    <string name="pairing_code_hint">Enter this code on the other device</string>
+    <string name="pairing_empty">No paired devices</string>
+    <string name="pairing_found_title">Found devices</string>
+    <string name="pairing_paired_title">Paired devices</string>
+    <string name="pairing_revoked">Revoked</string>
+    <string name="pairing_status_paired">Paired</string>
+    <string name="pairing_cancel">Cancel</string>
+    <string name="pairing_title">Pairing</string>
+    <string name="pairing_open_action">Pair devices</string>
+    <string name="pairing_back_action">Back</string>
+    <string name="pairing_permission_required">Permission to search for nearby devices was not granted</string>
+    <string name="pairing_permission_action">Grant permission</string>
+    <string name="pairing_searching">Searching for nearby devices…</string>
+    <string name="pairing_enter_code">Enter the code</string>
+    <string name="pairing_code_ready">The code is shown — enter it on the other device</string>
+    <string name="pairing_select_device_hint">Select a device to pair with</string>
 </resources>

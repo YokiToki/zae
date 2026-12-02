@@ -25,6 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -42,6 +45,10 @@ import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.domain.TunnelType
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.pairing_open_action
+import io.github.yokitoki.zae.shared.resources.pairing_title
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Настольный экран ZAE для macOS.
@@ -75,6 +82,19 @@ fun DesktopZaeScreen(
     val activeProfile = controller.activeProfile(sessions, uiState, profilesState)
     val hasTunnel = sessions.any { it.isOccupyingSlot }
 
+    // Сопряжение — отдельный экран: пока он открыт, основной не
+    // показывается, чтобы не путать управление туннелями и переносом
+    // профилей.
+    var pairingVisible by remember { mutableStateOf(false) }
+
+    if (pairingVisible) {
+        DesktopPairingScreen(
+            controller = controller,
+            onBack = { pairingVisible = false },
+        )
+        return
+    }
+
     // Выбор пользователя приводится в соответствие со списком сессий:
     // после отключения активным становится первый работающий туннель.
     LaunchedEffect(sessions) {
@@ -93,6 +113,7 @@ fun DesktopZaeScreen(
             onToggleConnection = controller::toggleConnection,
             onDisconnectAll = controller::disconnectAll,
             onRefresh = controller::refreshProfiles,
+            onOpenPairing = { pairingVisible = true },
             onHideWindow = onHideWindow,
             onQuit = onQuit,
         )
@@ -147,6 +168,7 @@ private fun DesktopToolbar(
     onToggleConnection: () -> Unit,
     onDisconnectAll: () -> Unit,
     onRefresh: () -> Unit,
+    onOpenPairing: () -> Unit,
     onHideWindow: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -185,6 +207,12 @@ private fun DesktopToolbar(
             text = DesktopStrings.refresh(),
             tooltip = DesktopStrings.tooltipRefresh(),
             onClick = onRefresh,
+        )
+
+        TooltipButton(
+            text = stringResource(Res.string.pairing_open_action),
+            tooltip = stringResource(Res.string.pairing_title),
+            onClick = onOpenPairing,
         )
 
         TooltipButton(

@@ -10,6 +10,8 @@ import io.github.yokitoki.zae.shared.app.ZaeAppContainer
 import io.github.yokitoki.zae.shared.design.ZaeTheme
 import io.github.yokitoki.zae.shared.design.tvZaeTokens
 import io.github.yokitoki.zae.shared.db.ZaeDatabase
+import io.github.yokitoki.zae.shared.discovery.DefaultDeviceDiscovery
+import io.github.yokitoki.zae.shared.discovery.NsdDiscoveryTransport
 import io.github.yokitoki.zae.shared.ovpn.FileProfileStorage
 import io.github.yokitoki.zae.tv.ui.TvApp
 import io.github.yokitoki.zae.tv.engine.AndroidCoreDriver
@@ -54,10 +56,17 @@ class MainActivity : ComponentActivity() {
         )
         ZaeAppHolder.set(container)
 
+        // Обнаружение соседних устройств создаётся один раз на процесс:
+        // поиск включается и выключается вместе с экраном сопряжения, а
+        // сама служба mDNS живёт, пока открыто приложение.
+        val discovery = DefaultDeviceDiscovery(
+            NsdDiscoveryTransport(applicationContext),
+        )
+
         setContent {
             ZaeTvTheme {
                 ZaeTheme(tokens = remember { tvZaeTokens() }) {
-                    TvApp(container = container)
+                    TvApp(container = container, discovery = discovery)
                 }
             }
         }

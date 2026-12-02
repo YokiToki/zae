@@ -1,10 +1,13 @@
 package io.github.yokitoki.zae.desktop.ui
 
 import io.github.yokitoki.zae.shared.app.ZaeAppContainer
+import io.github.yokitoki.zae.shared.discovery.DeviceDiscovery
+import io.github.yokitoki.zae.shared.discovery.DiscoveredDevice
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.ProfileId
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.ui.state.PairingScreenState
 import io.github.yokitoki.zae.shared.ui.state.ProfilesScreenState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,10 +41,12 @@ data class DesktopUiState(
  *
  * @param container сборка общего кода приложения.
  * @param scope область корутин приложения.
+ * @param discovery обнаружение соседних устройств.
  */
 class DesktopAppController(
     private val container: ZaeAppContainer,
     private val scope: CoroutineScope,
+    discovery: DeviceDiscovery,
 ) {
 
     /** Сессии туннелей: источник состояния списка. */
@@ -52,6 +57,19 @@ class DesktopAppController(
 
     /** Текст последней ошибки (в том числе об отказе второго full-tunnel). */
     val errorMessage: StateFlow<String?> = container.connectionHolder.errorMessage
+
+    /** Состояние экрана сопряжения. */
+    val pairingState: StateFlow<PairingScreenState> = container.pairingHolder.state
+
+    /** Найденные в сети устройства. */
+    val discoveredDevices: StateFlow<List<DiscoveredDevice>> = discovery.devices
+
+    /** Управление обнаружением на экране сопряжения. */
+    private val pairingController = DesktopPairingController(
+        discovery = discovery,
+        scope = scope,
+        displayName = desktopDeviceDisplayName(),
+    )
 
     private val _uiState = MutableStateFlow(DesktopUiState())
 
@@ -111,6 +129,70 @@ class DesktopAppController(
      */
     fun refreshProfiles() {
         container.profilesHolder.refresh()
+    }
+
+    /**
+     * Запускает обнаружение соседних устройств.
+     *
+     * Вызывается при открытии экрана сопряжения.
+     */
+    fun startPairingDiscovery() {
+        pairingController.start()
+    }
+
+    /**
+     * Останавливает обнаружение соседних устройств.
+     *
+     * Вызывается при уходе с экрана сопряжения: оставленная подписка
+     * mDNS продолжает держать сетевой трафик.
+     */
+    fun stopPairingDiscovery() {
+        pairingController.stop()
+    }
+
+    /**
+     * Обновляет список найденных устройств в состоянии экрана.
+     *
+     * @param devices найденные устройства.
+     */
+    fun setDiscoveredDevices(devices: List<DiscoveredDevice>) {
+        container.pairingHolder.setDiscoveredDevices(devices)
+    }
+
+    /**
+     * Отзывает сопряжённое устройство.
+     *
+     * @param deviceId идентификатор устройства.
+     */
+    fun revokePairedDevice(deviceId: String) {
+        container.pairingHolder.revoke(deviceId)
+    }
+
+    /**
+     * Удаляет устройство из списка сопряжённых.
+     *
+     * @param deviceId идентификатор устройства.
+     */
+    fun removePairedDevice(deviceId: String) {
+        container.pairingHolder.remove(deviceId)
+    }
+
+    /**
+     * Отменяет текущую операцию сопряжения.
+     */
+    fun cancelPairing() {
+        container.pairingHolder.cancel()
+    }
+
+    /**
+     * Показывает код сопряжения.
+     *
+     * @param code шестизначный код сопряжения.
+     * @param statusText пояснение текущего состояния.
+     */
+    fun showPairingCode(code: String, statusText: String?) {
+        container.pairingHolder.startPairing(statusText = statusText)
+        container.pairingHolder.showCode(code)
     }
 
     /**

@@ -26,6 +26,8 @@ import io.github.yokitoki.zae.desktop.ui.desktopShortcuts
 import io.github.yokitoki.zae.shared.app.ZaeAppContainer
 import io.github.yokitoki.zae.shared.db.openZaeDatabase
 import io.github.yokitoki.zae.shared.design.ZaeTheme
+import io.github.yokitoki.zae.shared.discovery.DefaultDeviceDiscovery
+import io.github.yokitoki.zae.shared.discovery.JmDnsDiscoveryTransport
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.ipc.IpcCoreDriver
 import io.github.yokitoki.zae.shared.ovpn.FileProfileStorage
@@ -75,7 +77,13 @@ fun main() = application {
             scope = scope,
         )
     }
-    val controller = remember { DesktopAppController(container, scope) }
+    val controller = remember {
+        DesktopAppController(
+            container = container,
+            scope = scope,
+            discovery = DefaultDeviceDiscovery(JmDnsDiscoveryTransport()),
+        )
+    }
 
     val windowStore = remember { WindowStateStore(File(root, "window.properties")) }
     val geometry = remember { windowStore.load() }

@@ -28,6 +28,14 @@ sealed interface TvDestination {
      * @property profileId профиль, который открыт.
      */
     data class ProfileDetails(val profileId: ProfileId) : TvDestination
+
+    /**
+     * Экран сопряжения устройств.
+     *
+     * Сопряжение — отдельная задача, а не часть управления туннелем:
+     * поэтому у него собственный экран, а не раздел главного.
+     */
+    data object Pairing : TvDestination
 }
 
 /**

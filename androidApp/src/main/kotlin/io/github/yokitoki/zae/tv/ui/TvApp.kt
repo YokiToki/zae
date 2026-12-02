@@ -38,15 +38,19 @@ import io.github.yokitoki.zae.shared.app.ZaeAppContainer
 import io.github.yokitoki.zae.shared.design.components.formatBytes
 import io.github.yokitoki.zae.shared.design.components.trafficUnits
 import io.github.yokitoki.zae.shared.design.zaeTokens
+import io.github.yokitoki.zae.shared.discovery.DeviceDiscovery
 import io.github.yokitoki.zae.shared.domain.AuthChallenge
 import io.github.yokitoki.zae.shared.domain.AuthResponse
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.TunnelState
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.pairing_open_action
 import io.github.yokitoki.zae.tv.R
 import io.github.yokitoki.zae.tv.navigation.TvDestination
 import io.github.yokitoki.zae.tv.navigation.TvNavigationStack
 import io.github.yokitoki.zae.tv.vpn.VpnState
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.jetbrains.compose.resources.stringResource as sharedStringResource
 
 /**
  * Корневой экран приложения на Android TV.
@@ -56,11 +60,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * безопасные отступы от системного интерфейса.
  *
  * @param container сборка общего кода приложения.
+ * @param discovery обнаружение соседних устройств.
  * @param modifier модификатор макета.
  */
 @Composable
 fun TvApp(
     container: ZaeAppContainer,
+    discovery: DeviceDiscovery,
     modifier: Modifier = Modifier,
 ) {
     val navigation = remember { TvNavigationStack() }
@@ -84,6 +90,9 @@ fun TvApp(
             onOpenProfile = { profile ->
                 navigation.push(TvDestination.ProfileDetails(profile.id))
             },
+            onOpenPairing = {
+                navigation.push(TvDestination.Pairing)
+            },
             modifier = modifier,
         )
 
@@ -91,6 +100,13 @@ fun TvApp(
             profileId = current.profileId,
             container = container,
             controller = controller,
+            onBack = { navigation.pop() },
+            modifier = modifier,
+        )
+
+        is TvDestination.Pairing -> TvPairingScreen(
+            container = container,
+            discovery = discovery,
             onBack = { navigation.pop() },
             modifier = modifier,
         )
@@ -103,6 +119,7 @@ fun TvApp(
  * @param container сборка общего кода приложения.
  * @param controller действия подключения.
  * @param onOpenProfile вызывается при выборе профиля.
+ * @param onOpenPairing вызывается при переходе к сопряжению.
  * @param modifier модификатор макета.
  */
 @Composable
@@ -110,6 +127,7 @@ fun TvRootScreen(
     container: ZaeAppContainer,
     controller: TvConnectionController,
     onOpenProfile: (Profile) -> Unit,
+    onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -214,6 +232,20 @@ fun TvRootScreen(
                         },
                     )
                 }
+            }
+
+            // Сопряжение — отдельная задача, а не часть управления
+            // туннелем: пункт открывает собственный экран.
+            TvFocusable(
+                onActivate = onOpenPairing,
+                shape = RoundedCornerShape(16.dp),
+            ) { focused ->
+                Text(
+                    text = sharedStringResource(Res.string.pairing_open_action),
+                    modifier = Modifier.padding(tokens.spacing.medium),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (focused) tokens.colors.primary else tokens.colors.onSurface,
+                )
             }
 
             Text(
