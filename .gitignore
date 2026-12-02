@@ -37,6 +37,9 @@ compile_commands.json
 native/openvpn3/build/
 native/openvpn3/deps/
 
+# Релизные артефакты (архив исходников ядра и контрольные суммы)
+dist/
+
 # Локальное окружение
 .env
 .env.local
