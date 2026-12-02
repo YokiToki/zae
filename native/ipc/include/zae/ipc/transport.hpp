@@ -26,6 +26,9 @@ enum class ReadStatus {
     Invalid,
 };
 
+/// Имя результата чтения для журналов и диагностики.
+const char* readStatusName(ReadStatus status);
+
 /// Идентификатор подключившегося процесса.
 struct PeerCredentials {
     /// Идентификатор пользователя.

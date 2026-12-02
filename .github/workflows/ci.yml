@@ -228,16 +228,15 @@ jobs:
       - name: Настройка Android SDK
         uses: ./.github/actions/setup-android-sdk
 
+      # ANDROID_NDK выставляет шаг «Настройка Android SDK»: переменные
+      # образа не видны в контексте env workflow, поэтому путь к NDK
+      # передаётся через GITHUB_ENV.
       - name: Конфигурация
         working-directory: native
-        env:
-          ANDROID_NDK: ${{ env.ANDROID_SDK_ROOT }}/ndk/28.0.13004108
         run: cmake --preset android-arm64-v8a
 
       - name: Сборка
         working-directory: native
-        env:
-          ANDROID_NDK: ${{ env.ANDROID_SDK_ROOT }}/ndk/28.0.13004108
         run: cmake --build --preset android-arm64-v8a
 
   artifacts:

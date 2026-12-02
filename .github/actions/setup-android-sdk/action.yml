@@ -82,7 +82,18 @@ runs:
         NDK_VERSION: ${{ inputs.ndk }}
       run: |
         set -euo pipefail
+        NDK_PATH="${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}"
         ACTUAL="$(sed -n 's/^Pkg.Revision *= *//p' \
-          "${ANDROID_SDK_ROOT}/ndk/${NDK_VERSION}/source.properties")"
+          "${NDK_PATH}/source.properties")"
         echo "NDK: ${ACTUAL}"
         test "${ACTUAL}" = "${NDK_VERSION}"
+
+        # Путь к NDK прокидывается в следующие шаги: контекст env в
+        # workflow содержит только явно заданные переменные, поэтому
+        # переменные образа (ANDROID_SDK_ROOT и другие) через ${{ }} не
+        # доступны. Их читает оболочка напрямую.
+        {
+          echo "ANDROID_NDK=${NDK_PATH}"
+          echo "ANDROID_NDK_ROOT=${NDK_PATH}"
+          echo "ANDROID_NDK_HOME=${NDK_PATH}"
+        } >> "${GITHUB_ENV}"

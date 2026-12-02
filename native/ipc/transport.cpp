@@ -202,6 +202,22 @@ bool FrameTransport::readExact(std::uint8_t* buffer, std::size_t size, int timeo
     return true;
 }
 
+const char* readStatusName(ReadStatus status) {
+    switch (status) {
+        case ReadStatus::Ok:
+            return "прочитан";
+        case ReadStatus::Timeout:
+            return "таймаут";
+        case ReadStatus::Closed:
+            return "соединение закрыто";
+        case ReadStatus::TooLarge:
+            return "сообщение слишком велико";
+        case ReadStatus::Invalid:
+            return "кадр повреждён";
+    }
+    return "неизвестно";
+}
+
 ReadStatus FrameTransport::readFrame(Frame& frame, int timeoutMs, ErrorCode& code,
                                       std::string& error) {
     code = ErrorCode::None;

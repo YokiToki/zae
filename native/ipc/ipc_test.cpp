@@ -304,19 +304,36 @@ void testDefaultRateLimitAllowsClientBurst() {
 
     const int burst = 12;
     int accepted = 0;
+    std::string lastError;
     for (int i = 0; i < burst; ++i) {
         zae::ipc::IpcClient client(clientConfig);
         zae::ipc::IpcError result;
         if (client.connect(result)) {
             ++accepted;
+        } else {
+            // Причина отказа нужна в выводе теста: без неё падение
+            // выглядит как «помощник не отвечает» и его невозможно
+            // диагностировать по журналу сборки.
+            lastError = result.message;
         }
     }
 
     check(accepted == burst,
           "серия из " + std::to_string(burst) + " подключений принята, принято: " +
-              std::to_string(accepted));
+              std::to_string(accepted) +
+              ", отклонено сервером: " + std::to_string(server.rejectedConnections()) +
+              (lastError.empty() ? "" : ", последняя ошибка: " + lastError));
 
     server.stop();
+
+    if (accepted != burst) {
+        // Журналы помощника объясняют причину отказа: без них падение
+        // невозможно разобрать по выводу теста.
+        const auto log = readFile(directory.file("helper.log"));
+        const auto audit = readFile(directory.file("audit.log"));
+        std::cout << "  ЖУРНАЛ ПОМОЩНИКА:\n" << log << std::endl;
+        std::cout << "  ЖУРНАЛ АУДИТА:\n" << audit << std::endl;
+    }
 }
 
 void testRateLimit() {

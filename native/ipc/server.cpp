@@ -131,6 +131,29 @@ struct IpcServer::Impl {
         }
     }
 
+    /// Снимает клиента с учёта при выходе из обработки соединения.
+    ///
+    /// Регистрация снимается всегда, даже если обслуживание соединения
+    /// прервалось исключением: иначе в учёте останется закрытый
+    /// дескриптор, который может достаться следующему соединению.
+    class ClientRegistration {
+      public:
+        ClientRegistration(Impl& impl, int fd) : impl_(impl), fd_(fd) {
+            impl_.registerClient(fd_);
+        }
+
+        ~ClientRegistration() {
+            impl_.unregisterClient(fd_);
+        }
+
+        ClientRegistration(const ClientRegistration&) = delete;
+        ClientRegistration& operator=(const ClientRegistration&) = delete;
+
+      private:
+        Impl& impl_;
+        int fd_;
+    };
+
     /// Отправляет кадр с ошибкой.
     bool sendError(FrameTransport& transport, std::uint32_t& sequence, ErrorCode code,
                    const std::string& message) {
@@ -186,7 +209,8 @@ struct IpcServer::Impl {
                           "Подключение отклонено: пользователь не имеет разрешения "
                           "на работу с помощником");
             }
-            ::close(fd);
+            // Дескриптор закрывает транспорт: повторное закрытие освободило бы
+            // номер, который успеет получить следующее соединение.
             activeConnections.fetch_sub(1);
             return;
         }
@@ -203,18 +227,19 @@ struct IpcServer::Impl {
                               std::to_string(config.maxConnectionsPerWindow) + " подключений за " +
                               std::to_string(config.connectionWindowMs / 1000) + " с");
             }
-            ::close(fd);
             activeConnections.fetch_sub(1);
             return;
         }
 
-        registerClient(fd);
         {
+            // Транспорт объявлен раньше регистрации: объекты уничтожаются в
+            // обратном порядке, поэтому клиент снимается с учёта до
+            // закрытия дескриптора. Иначе в учёте остаётся уже закрытый
+            // номер, который может достаться другому соединению.
             FrameTransport transport(fd, config.maxFrameBodySize);
+            ClientRegistration registration(*this, fd);
             serve(transport, uid);
         }
-        unregisterClient(fd);
-        ::close(fd);
         activeConnections.fetch_sub(1);
     }
 
@@ -254,6 +279,12 @@ struct IpcServer::Impl {
         }
 
         if (status != ReadStatus::Ok) {
+            // Причина обязана попасть в журнал: раньше соединение закрывалось
+            // молча, и по выводу сборки было невозможно понять, почему
+            // клиенту отказали.
+            logger.warn(std::string("Рукопожатие не прочитано: ") + readStatusName(status) +
+                        (error.empty() ? "" : ", причина: " + error));
+            audit->record("ipc-handshake", "rejected", "рукопожатие не прочитано", uid);
             return;
         }
 
