@@ -31,6 +31,7 @@
 #include "zae/ipc/protocol.hpp"
 #include "zae/core/config_validator.hpp"
 #include "zae/core/mac_dns.hpp"
+#include "zae/core/mac_kill_switch.hpp"
 #include "zae/core/mac_tun_adapter.hpp"
 #include "zae/core/session_manager.hpp"
 
@@ -432,7 +433,6 @@ int runDnsSelfTest() {
 
     zae::core::macdns::DnsSettings settings;
     settings.servers = before;
-    settings.keepFallbackResolvers = false;
 
     std::string error;
     if (!zae::core::macdns::apply(settings, &error)) {
@@ -551,16 +551,17 @@ int runDnsDamageTest() {
     return 0;
 }
 
-/// Проверка запасных резолверов.
+/// Проверка отсутствия утечек DNS.
 ///
-/// Вторая фаза самопроверки: в список адресов добавляется недостижимый
-/// адрес (тестовая подсеть TEST-NET-3), а действующий резолвер системы
-/// остаётся запасным. Система обязана продолжать разрешать имена: если
-/// резолвер туннеля недоступен, интернет не должен пропадать.
+/// Вторая фаза самопроверки: применяется недостижимый адрес (тестовая
+/// подсеть TEST-NET-3). Прежние системные резолверы добавляться к нему не
+/// должны: иначе запросы имени ушли бы локальному резолверу в обход
+/// туннеля. После проверки настройки восстанавливаются, и система обязана
+/// снова разрешать имена.
 int runDnsFallbackTest() {
     const auto working = zae::core::macdns::systemResolvers();
     if (working.empty()) {
-        std::cout << "Проверка запасных резолверов: не удалось определить действующие резолверы\n";
+        std::cout << "Проверка утечек DNS: не удалось определить действующие резолверы\n";
         return 1;
     }
     const auto originalService = zae::core::macdns::effectiveServers();
@@ -573,7 +574,6 @@ int runDnsFallbackTest() {
 
     zae::core::macdns::DnsSettings settings;
     settings.servers.push_back(unreachable);
-    settings.keepFallbackResolvers = true;
 
     std::string error;
     if (!zae::core::macdns::apply(settings, &error)) {
@@ -588,27 +588,23 @@ int runDnsFallbackTest() {
     }
     std::cout << '\n';
 
+    // В списке должен быть только адрес туннеля: прежние системные
+    // резолверы — это и есть утечка.
     bool ok = !applied.empty() && applied.front() == unreachable;
     for (const auto& server : working) {
-        if (std::find(applied.begin(), applied.end(), server) == applied.end()) {
+        if (std::find(applied.begin(), applied.end(), server) != applied.end()) {
             ok = false;
         }
     }
     if (!ok) {
-        std::cout << "ПРОВАЛ: запасные резолверы не сохранены в списке\n";
+        std::cout << "ПРОВАЛ: в списке остались прежние системные резолверы\n";
         zae::core::macdns::restore();
         return 1;
     }
-    std::cout << "  запасные резолверы сохранены\n";
+    std::cout << "  прежние резолверы в список не попали\n";
 
-    // Система должна отвечать, даже если первый адрес недостижим.
-    const bool resolves = zae::helper::resolvesHostname("example.com", 15);
-    if (!resolves) {
-        std::cout << "  ПРОВАЛ: система не разрешает имена при недостижимом первом резолвере\n";
-    } else {
-        std::cout << "  система продолжает разрешать имена\n";
-    }
-
+    // После снятия туннеля система обязана снова разрешать имена: машина
+    // не должна остаться без рабочего DNS.
     if (!zae::core::macdns::restore(&error)) {
         std::cout << "ПРОВАЛ: восстановить DNS не удалось: " << error << '\n';
         return 1;
@@ -620,8 +616,15 @@ int runDnsFallbackTest() {
         return 1;
     }
 
-    std::cout << (resolves ? "Проверка запасных резолверов пройдена\n"
-                           : "Проверка запасных резолверов пройдена частично\n");
+    const bool resolves = zae::helper::resolvesHostname("example.com", 15);
+    if (!resolves) {
+        std::cout << "  ПРОВАЛ: после восстановления система не разрешает имена\n";
+    } else {
+        std::cout << "  после восстановления система разрешает имена\n";
+    }
+
+    std::cout << (resolves ? "Проверка утечек DNS пройдена\n"
+                           : "Проверка утечек DNS пройдена частично\n");
     return resolves ? 0 : 1;
 }
 
@@ -975,6 +978,23 @@ int main(int argc, char** argv) {
             return 0;
         }
         std::cout << "Настройки DNS восстановлены\n";
+        return 0;
+    }
+
+    if (command == "--killswitch-reset") {
+        // Снятие правил сетевой защиты и удаление файла состояния.
+        // Вызывается установщиком при удалении помощника: оставшиеся
+        // правила заблокировали бы трафик пользователя.
+        zae::core::macpf::KillSwitch killSwitch(
+            std::make_shared<zae::core::macpf::PfctlBackend>());
+        killSwitch.reset("сброс по команде оператора");
+
+        std::string error;
+        if (!killSwitch.apply(&error)) {
+            std::cerr << "Не удалось снять правила сетевой защиты: " << error << '\n';
+            return 1;
+        }
+        std::cout << "Правила сетевой защиты сняты\n";
         return 0;
     }
 

@@ -16,6 +16,8 @@ add_library(zae_core STATIC
     route_manager.cpp
     dns_manager.cpp
     network_state_reconciler.cpp
+    network_safety.cpp
+    mac_kill_switch.cpp
 )
 
 target_include_directories(zae_core PUBLIC

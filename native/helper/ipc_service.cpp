@@ -10,15 +10,21 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <thread>
 
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 #include "zae/core/mac_dns.hpp"
+#include "zae/core/mac_kill_switch.hpp"
 #include "zae/core/mac_tun_adapter.hpp"
 #include "zae/core/session_manager.hpp"
 #include "zae/ipc/server.hpp"
+
 
 namespace zae::helper {
 namespace {
@@ -98,6 +104,110 @@ zae::ipc::SessionStateKind toProtocolState(zae::core::SessionState state) {
     return zae::ipc::SessionStateKind::Error;
 }
 
+/// Адрес и порт сервера VPN из конфигурации профиля.
+struct Endpoint {
+    std::string host;
+    std::uint16_t port = 1194;
+};
+
+/// Разбирает директиву `remote` конфигурации профиля.
+///
+/// Возвращает первый адрес сервера: kill switch разрешает трафик только к
+/// нему, иначе туннель не сможет восстановиться.
+Endpoint parseEndpoint(const std::string& config) {
+    Endpoint endpoint;
+
+    std::istringstream stream(config);
+    std::string line;
+    bool insideInlineBlock = false;
+
+    while (std::getline(stream, line)) {
+        const auto trimmed = line.find_first_not_of(" \t\r");
+        if (trimmed == std::string::npos) {
+            continue;
+        }
+
+        const auto text = line.substr(trimmed);
+        if (!text.empty() && text.front() == '<') {
+            if (text.find("</") == std::string::npos) {
+                insideInlineBlock = true;
+            }
+            continue;
+        }
+        if (insideInlineBlock) {
+            if (text.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            continue;
+        }
+
+        std::istringstream directiveStream(text);
+        std::string directive;
+        directiveStream >> directive;
+        if (directive != "remote") {
+            continue;
+        }
+
+        std::string host;
+        std::string port;
+        directiveStream >> host >> port;
+        if (host.empty()) {
+            continue;
+        }
+
+        endpoint.host = host;
+        if (!port.empty()) {
+            try {
+                const auto parsed = std::stoul(port);
+                if (parsed > 0 && parsed <= 65535) {
+                    endpoint.port = static_cast<std::uint16_t>(parsed);
+                }
+            } catch (const std::exception&) {
+                // Порт не разобран: используется значение по умолчанию.
+            }
+        }
+        break;
+    }
+
+    return endpoint;
+}
+
+/// Разрешает имя сервера VPN в IP-адрес.
+///
+/// Правила kill switch должны указывать адрес: pf не умеет разрешать имена.
+/// Разрешение выполняется до подключения, когда системный DNS ещё работает.
+std::string resolveHost(const std::string& host) {
+    if (host.empty()) {
+        return host;
+    }
+
+    addrinfo hints{};
+    hints.ai_family = AF_UNSPEC;
+    hints.ai_socktype = SOCK_DGRAM;
+
+    addrinfo* result = nullptr;
+    if (::getaddrinfo(host.c_str(), nullptr, &hints, &result) != 0 || result == nullptr) {
+        return host;
+    }
+
+    std::string address;
+    char buffer[INET6_ADDRSTRLEN] = {0};
+    if (result->ai_family == AF_INET) {
+        const auto* ipv4 = reinterpret_cast<sockaddr_in*>(result->ai_addr);
+        if (::inet_ntop(AF_INET, &ipv4->sin_addr, buffer, sizeof(buffer)) != nullptr) {
+            address = buffer;
+        }
+    } else if (result->ai_family == AF_INET6) {
+        const auto* ipv6 = reinterpret_cast<sockaddr_in6*>(result->ai_addr);
+        if (::inet_ntop(AF_INET6, &ipv6->sin6_addr, buffer, sizeof(buffer)) != nullptr) {
+            address = buffer;
+        }
+    }
+
+    ::freeaddrinfo(result);
+    return address.empty() ? host : address;
+}
+
 /// Адаптер менеджера сессий для IPC-обработчика.
 ///
 /// IPC-слой работает с абстракцией SessionProvider и не знает о
@@ -107,8 +217,12 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
   public:
     SessionManagerProvider(zae::core::SessionManager& manager,
                            std::shared_ptr<zae::ipc::SecretRedactor> redactor,
-                           std::shared_ptr<zae::ipc::AuditLog> audit)
-        : manager_(manager), redactor_(std::move(redactor)), audit_(std::move(audit)) {}
+                           std::shared_ptr<zae::ipc::AuditLog> audit,
+                           std::shared_ptr<zae::core::macpf::KillSwitch> killSwitch)
+        : manager_(manager),
+          redactor_(std::move(redactor)),
+          audit_(std::move(audit)),
+          killSwitch_(std::move(killSwitch)) {}
 
     std::vector<zae::ipc::SessionInfo> listSessions() override {
         std::vector<zae::ipc::SessionInfo> result;
@@ -145,15 +259,37 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
                       std::string& reason) override {
         // События сессии пишутся в журнал без секретов.
         zae::core::SessionOptions options;
-        options.tun = std::make_shared<zae::core::MacTunAdapter>();
+
+        // Намерение по IPv6 разбирается из конфигурации профиля:
+        // разрешение IPv6 даёт только пользователь и только явно.
+        const auto ipv6Intent = zae::core::parseIpv6Intent(request.config);
+
+        auto adapter = std::make_shared<zae::core::MacTunAdapter>();
+        adapter->setIpv6OptIn(ipv6Intent.optIn);
+        adapter->setIpv6BlockRequested(ipv6Intent.blockRequested);
+        if (killSwitch_) {
+            adapter->setKillSwitch(killSwitch_);
+        }
+        options.tun = adapter;
+
+        // Kill switch включается для сессии: адрес сервера нужен, чтобы
+        // трафик к нему остался разрешённым (иначе туннель не восстановится).
+        Endpoint endpoint;
+        if (killSwitch_) {
+            endpoint = parseEndpoint(request.config);
+        }
 
         // Идентификатор сессии известен только после createSession,
         // поэтому события помечаются им через общую ячейку.
         auto sessionIdCell = std::make_shared<std::string>();
+        // Сессии, остановленные по команде пользователя: их нельзя
+        // считать потерей туннеля (блокировка в этом случае не нужна).
+        auto stopFlag = std::make_shared<std::atomic<bool>>(false);
 
         const auto id = manager_.createSession(
             request.profileId, request.config,
-            [redactor = redactor_, audit = audit_, sessionIdCell,
+            [redactor = redactor_, audit = audit_, sessionIdCell, killSwitch = killSwitch_,
+             stopFlag,
              peerUid = request.peerUid](const zae::core::SessionEvent& event) {
                 const auto& currentId = *sessionIdCell;
                 switch (event.kind) {
@@ -164,8 +300,24 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
                     // секретов, но с указанием результата.
                     if (event.state == zae::core::SessionState::Connected) {
                         audit->record("connect-result", "success", "сессия=" + currentId, peerUid);
+                        // Туннель работает: блокировка снимается.
+                        if (killSwitch) {
+                            killSwitch->setTunnelHealth(zae::core::safety::TunnelHealth::Up,
+                                                       "туннель работает");
+                        }
                     } else if (event.state == zae::core::SessionState::Error) {
                         audit->record("connect-result", "failed", "сессия=" + currentId, peerUid);
+                        // Соединение разорвано: включается блокировка
+                        // трафика, чтобы он не ушёл в открытую сеть.
+                        if (killSwitch && !stopFlag->load()) {
+                            killSwitch->setTunnelHealth(zae::core::safety::TunnelHealth::Lost,
+                                                       "соединение разорвано");
+                        }
+                    } else if (event.state == zae::core::SessionState::Disconnected) {
+                        if (killSwitch && !stopFlag->load()) {
+                            killSwitch->setTunnelHealth(zae::core::safety::TunnelHealth::Lost,
+                                                       "туннель отключился");
+                        }
                     }
                     break;
                 case zae::core::SessionEvent::Kind::AuthRequired:
@@ -196,6 +348,14 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             profileIds_[id] = request.profileId;
+            stopFlags_[id] = stopFlag;
+        }
+
+        // Защита включается для созданной сессии: адрес сервера известен,
+        // а идентификатор сессии нужен для журнала и восстановления
+        // состояния после аварии.
+        if (killSwitch_) {
+            killSwitch_->arm(id, resolveHost(endpoint.host), endpoint.port);
         }
 
         sessionId = id;
@@ -216,7 +376,24 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
     }
 
     bool stopSession(const std::string& sessionId, std::string& reason) override {
+        // Отметка о намеренной остановке: событие отключения не должно
+        // восприниматься как потеря туннеля.
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            const auto it = stopFlags_.find(sessionId);
+            if (it != stopFlags_.end() && it->second) {
+                it->second->store(true);
+            }
+        }
+
         if (!manager_.session(sessionId)) {
+            // Сессии нет, но блокировка могла остаться после аварии:
+            // пользователь отключился, значит, блокировку нужно снять.
+            if (killSwitch_ && killSwitch_->blocked()) {
+                killSwitch_->reset("отключение по команде пользователя");
+                reason = "Сессия не найдена: " + sessionId;
+                return true;
+            }
             reason = "Сессия не найдена: " + sessionId;
             return false;
         }
@@ -226,6 +403,12 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
         {
             std::lock_guard<std::mutex> lock(mutex_);
             profileIds_.erase(sessionId);
+            stopFlags_.erase(sessionId);
+        }
+
+        // Пользователь отключился: блокировка не нужна.
+        if (killSwitch_) {
+            killSwitch_->reset("отключение по команде пользователя");
         }
         return true;
     }
@@ -248,8 +431,10 @@ class SessionManagerProvider : public zae::ipc::SessionProvider {
     zae::core::SessionManager& manager_;
     std::shared_ptr<zae::ipc::SecretRedactor> redactor_;
     std::shared_ptr<zae::ipc::AuditLog> audit_;
+    std::shared_ptr<zae::core::macpf::KillSwitch> killSwitch_;
     mutable std::mutex mutex_;
     std::map<std::string, std::string> profileIds_;
+    std::map<std::string, std::shared_ptr<std::atomic<bool>>> stopFlags_;
 };
 
 } // namespace
@@ -339,8 +524,33 @@ int runIpcService(int argc, char** argv) {
         std::cout.flush();
     }
 
+    // Kill switch: правила pf применяются от root, поэтому помощник должен
+    // работать с правами root. Если механизм pf недоступен, защита не
+    // работает — это записывается в журнал, чтобы состояние было видно.
+    auto killSwitch = std::make_shared<zae::core::macpf::KillSwitch>(
+        std::make_shared<zae::core::macpf::PfctlBackend>());
+
+    std::string pfError;
+    if (!killSwitch->apply(&pfError)) {
+        std::cout << "zae-helper: механизм pf недоступен, kill switch не работает: " << pfError
+                  << '\n';
+        std::cout.flush();
+    }
+
+    // Состояние kill switch после аварийного завершения: блокировка
+    // восстанавливается, если пользователь не отключался.
+    std::string killSwitchError;
+    if (killSwitch->restoreFromStateFile(&killSwitchError)) {
+        std::cout << "zae-helper: состояние kill switch восстановлено"
+                  << (killSwitch->blocked() ? ": трафик остаётся заблокированным" : "") << '\n';
+        if (!killSwitchError.empty()) {
+            std::cout << "zae-helper: " << killSwitchError << '\n';
+        }
+        std::cout.flush();
+    }
+
     zae::core::SessionManager manager;
-    auto provider = std::make_shared<SessionManagerProvider>(manager, redactor, audit);
+    auto provider = std::make_shared<SessionManagerProvider>(manager, redactor, audit, killSwitch);
 
     zae::ipc::IpcServer server(config, provider);
 
@@ -370,6 +580,10 @@ int runIpcService(int argc, char** argv) {
         std::cout << "zae-helper: настройки DNS восстановлены при остановке\n";
         std::cout.flush();
     }
+
+    // Правила kill switch снимаются: служба остановлена штатно, туннеля
+    // нет, блокировка трафика больше не нужна.
+    killSwitch->reset("помощник остановлен");
 
     return 0;
 }

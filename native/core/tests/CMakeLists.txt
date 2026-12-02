@@ -125,3 +125,31 @@ if(APPLE)
 endif()
 
 add_test(NAME session_lifecycle COMMAND zae_session_lifecycle_test)
+
+# --- Тест сетевых гарантий ---------------------------------------------------
+#
+# Проверяются три защиты: исключение утечек DNS, kill switch (блокировка
+# трафика при потере туннеля) и политика IPv6. Решения принимает чистая
+# логика, платформенный слой pf заменён подставной реализацией, поэтому
+# тест не требует прав root и не меняет состояние системы.
+
+add_executable(zae_network_safety_test
+    network_safety_test.cpp
+    "${CMAKE_CURRENT_SOURCE_DIR}/../network_safety.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../mac_kill_switch.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../config_validator.cpp"
+)
+
+target_include_directories(zae_network_safety_test PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../include"
+)
+
+target_compile_features(zae_network_safety_test PRIVATE cxx_std_20)
+
+find_package(Threads REQUIRED)
+target_link_libraries(zae_network_safety_test PRIVATE
+    Threads::Threads
+    zae_core
+)
+
+add_test(NAME network_safety COMMAND zae_network_safety_test)

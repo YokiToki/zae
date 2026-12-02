@@ -214,6 +214,18 @@ const std::vector<std::string>& allowlist() {
         "mssfix",
         "fragment",
 
+        // Блокировка протоколов.
+        //
+        // Директивы понимает ядро OpenVPN 3: `block-ipv6` запрещает ядру
+        // настраивать IPv6 в тун-интерфейсе и направлять в него маршрут
+        // по умолчанию. `zae-ipv6` — собственная директива ZAE: она задаёт
+        // явное разрешение пользователя на IPv6 и удаляется из
+        // конфигурации перед передачей ядру.
+        "block-ipv4",
+        "block-ipv6",
+        "block-outside-dns",
+        "zae-ipv6",
+
         // Прочее.
         "setenv",
         "setenv-safe",
@@ -323,9 +335,89 @@ RoutePlan analyzeRoutes(const std::string& config) {
             plan.subnets.push_back({applyMask(address, prefixLength), prefixLength});
             continue;
         }
+
+        if (directive == "route-ipv6") {
+            // IPv6-маршруты хранятся текстом: адрес IPv6 не помещается в
+            // 32-битную структуру Subnet.
+            std::string addressText;
+            std::string prefixText;
+            directiveStream >> addressText >> prefixText;
+
+            if (addressText.empty() || prefixText.empty()) {
+                continue;
+            }
+
+            plan.ipv6Routes.push_back(addressText + "/" + prefixText);
+            plan.ipv6Requested = true;
+            continue;
+        }
+
+        if (directive == "ifconfig-ipv6") {
+            // Адрес IPv6 туннеля: без него туннель не может нести IPv6.
+            plan.ipv6Requested = true;
+            continue;
+        }
     }
 
     return plan;
+}
+
+Ipv6Intent parseIpv6Intent(const std::string& config) {
+    Ipv6Intent intent;
+
+    std::istringstream stream(config);
+    std::string line;
+
+    bool insideInlineBlock = false;
+
+    while (std::getline(stream, line)) {
+        const auto trimmed = trim(line);
+
+        if (insideInlineBlock) {
+            if (trimmed.rfind("</", 0) == 0) {
+                insideInlineBlock = false;
+            }
+            continue;
+        }
+
+        if (!trimmed.empty() && trimmed.front() == '<') {
+            if (trimmed.find("</") == std::string::npos) {
+                insideInlineBlock = true;
+            }
+            continue;
+        }
+
+        const auto comment = line.find_first_of("#;");
+        if (comment != std::string::npos) {
+            line = line.substr(0, comment);
+        }
+        line = trim(line);
+        if (line.empty()) {
+            continue;
+        }
+
+        std::istringstream directiveStream(line);
+        std::string directive;
+        directiveStream >> directive;
+
+        if (directive == "block-ipv6") {
+            intent.blockRequested = true;
+            continue;
+        }
+
+        if (directive == "zae-ipv6") {
+            std::string value;
+            directiveStream >> value;
+            if (value == "allow") {
+                intent.optIn = true;
+            } else if (value == "block") {
+                intent.optIn = false;
+            }
+            continue;
+        }
+    }
+
+    return intent;
 }
 
 std::vector<std::string> allowedDirectives() {
@@ -413,6 +505,14 @@ std::string normalizeConfig(const std::string& config) {
         std::istringstream directiveStream(trimmed);
         std::string directive;
         directiveStream >> directive;
+
+        if (directive == "zae-ipv6") {
+            // Собственная директива ZAE: ядро OpenVPN её не понимает, а
+            // неизвестная директива в конфигурации приводит к ошибке
+            // запуска («unused options»). Намерение по IPv6 уже разобрано
+            // (parseIpv6Intent), поэтому директива просто удаляется.
+            continue;
+        }
 
         if (directive == "ns-cert-type") {
             std::string argument;

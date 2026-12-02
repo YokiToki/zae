@@ -30,6 +30,8 @@ readonly RUNTIME_DIR="/var/run/zae"
 readonly SOCKET_PATH="${RUNTIME_DIR}/helper.sock"
 readonly UID_PATH="${RUNTIME_DIR}/allowed-uid"
 readonly LOG_PATH="/var/log/zae-helper.log"
+readonly PF_CONF="/etc/pf.conf"
+readonly PF_ANCHOR_LINE='anchor "zae"'
 readonly TEMPLATE_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/helper/${LABEL}.plist"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -166,6 +168,9 @@ install_helper() {
     log "Восстановление сетевого состояния от предыдущей установки..."
     restore_network_state
 
+    log "Объявление якоря pf для правил защиты..."
+    install_pf_anchor
+
     log "Установка бинарника в ${HELPER_PATH}..."
     run install -o root -g wheel -m 0755 "${built}" "${HELPER_PATH}"
 
@@ -241,6 +246,64 @@ restore_network_state() {
     if [[ -x "${HELPER_PATH}" ]]; then
         "${HELPER_PATH}" --restore-dns || true
     fi
+}
+
+# Снимает правила сетевой защиты (kill switch, блокировка IPv6).
+#
+# После удаления помощника оставшиеся правила заблокировали бы трафик
+# пользователя: блокировку нужно снять до удаления бинарника.
+reset_network_protection() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   %s --killswitch-reset\n' "${HELPER_PATH}"
+        return 0
+    fi
+    if [[ -x "${HELPER_PATH}" ]]; then
+        "${HELPER_PATH}" --killswitch-reset || true
+    fi
+}
+
+# Объявляет якорь pf, в котором живут правила защиты.#
+# Правила якоря не действуют, пока на якорь не ссылается ни одно правило
+# /etc/pf.conf. Ссылка добавляется последней строкой: в pf действует
+# последнее подошедшее правило, поэтому решения ZAE применяются после
+# правил системы.
+install_pf_anchor() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   добавить в %s строку %s\n' "${PF_CONF}" "${PF_ANCHOR_LINE}"
+        return 0
+    fi
+
+    if [[ ! -f "${PF_CONF}" ]]; then
+        printf '[zae]   %s не найден: правила защиты не будут действовать\n' "${PF_CONF}" >&2
+        return 1
+    fi
+
+    if grep -qxF "${PF_ANCHOR_LINE}" "${PF_CONF}"; then
+        return 0
+    fi
+
+    printf '\n# ZAE: сетевая защита (kill switch, блокировка IPv6).\n%s\n' "${PF_ANCHOR_LINE}" \
+        >> "${PF_CONF}"
+    return 0
+}
+
+# Убирает ссылку на якорь ZAE из набора правил pf.
+remove_pf_anchor() {
+    if [[ "${DRY_RUN}" -eq 1 ]]; then
+        printf '[zae]   убрать из %s строку %s\n' "${PF_CONF}" "${PF_ANCHOR_LINE}"
+        return 0
+    fi
+
+    if [[ ! -f "${PF_CONF}" ]]; then
+        return 0
+    fi
+
+    local temporary
+    temporary="$(mktemp -t zae-pfconf)"
+    grep -vxF "${PF_ANCHOR_LINE}" "${PF_CONF}" > "${temporary}" || true
+    cat "${temporary}" > "${PF_CONF}"
+    rm -f "${temporary}"
+    return 0
 }
 
 # Проверяет результат установки.
@@ -323,6 +386,12 @@ uninstall_helper() {
 
     log "Восстановление сетевого состояния..."
     restore_network_state
+
+    log "Снятие правил сетевой защиты..."
+    reset_network_protection
+
+    log "Удаление якоря pf..."
+    remove_pf_anchor
 
     log "Остановка службы..."
     stop_service

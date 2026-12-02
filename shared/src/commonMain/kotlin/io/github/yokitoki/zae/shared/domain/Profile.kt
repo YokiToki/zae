@@ -82,6 +82,15 @@ data class ProfileMetadata(
     val hasRedirectGateway: Boolean = false,
     val hasCompLzo: Boolean = false,
     val routeCount: Int = 0,
+    /**
+     * Разрешён ли IPv6 в туннеле.
+     *
+     * По умолчанию IPv6 запрещён: полный туннель перехватывает весь
+     * трафик, и IPv6 в нём без явного согласия пользователя ушёл бы в
+     * открытую сеть мимо туннеля. Раздельный туннель оставляет IPv6
+     * только по явному opt-in.
+     */
+    val ipv6Allowed: Boolean = false,
     val configFileName: String? = null,
     val importedAt: Long = 0L,
     val lastUsedAt: Long? = null,

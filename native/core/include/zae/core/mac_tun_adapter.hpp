@@ -15,8 +15,10 @@
 
 #pragma once
 
+#include <memory>
 #include <string>
 
+#include "zae/core/mac_kill_switch.hpp"
 #include "zae/core/tun_provider.hpp"
 
 namespace zae::core {
@@ -45,6 +47,23 @@ class MacTunAdapter final : public TunProvider {
     /// Идентификатор нужен, чтобы отличать собственные маршруты сессии от
     /// чужих при сверке push-маршрутов.
     void setSessionId(const std::string& sessionId) override;
+
+    /// Разрешает IPv6 в туннеле.
+    ///
+    /// Разрешение даёт только пользователь и только явно: без него IPv6
+    /// блокируется (см. decideIpv6Policy).
+    void setIpv6OptIn(bool allowed);
+
+    /// Сообщает, что профиль требует блокировки IPv6.
+    ///
+    /// Соответствует директиве `block-ipv6` в конфигурации профиля.
+    void setIpv6BlockRequested(bool requested);
+
+    /// Задаёт контроллер kill switch.
+    ///
+    /// Адаптер сообщает контроллеру, нужно ли блокировать исходящий
+    /// IPv6-трафик: без этого IPv6 ушёл бы в обход туннеля.
+    void setKillSwitch(std::shared_ptr<macpf::KillSwitch> killSwitch);
 
     /// Убирает маршруты и адреса, восстанавливает исходные настройки DNS.
     void teardown() noexcept override;

@@ -8,6 +8,7 @@ import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelEngine
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.ovpn.Ipv6Policy
 import io.github.yokitoki.zae.shared.ovpn.ProfileStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -193,6 +194,8 @@ class ConnectionStateHolder(
         if (!storage.exists(path)) {
             return null
         }
-        return runCatching { storage.read(path) }.getOrNull()
+        return runCatching { storage.read(path) }
+            .getOrNull()
+            ?.let { Ipv6Policy.apply(it, profile.metadata.ipv6Allowed) }
     }
 }

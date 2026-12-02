@@ -1569,18 +1569,13 @@ bool apply(const DnsSettings &settings, std::string *error)
         g_saved.valid = true;
     }
 
-    // Итоговый список адресов: сначала резолверы туннеля, затем прежние
-    // системные. Так система продолжит разрешать имена, даже если туннель
-    // недоступен.
+    // Итоговый список адресов: только резолверы туннеля.
+    //
+    // Прежние системные резолверы сюда не добавляются: иначе запросы
+    // имени уходили бы локальному резолверу в обход туннеля (утечка DNS).
+    // Они сохранены отдельно (g_saved.fallbackServers) и возвращаются в
+    // систему после снятия туннеля — машина не остаётся без рабочего DNS.
     std::vector<std::string> desired = settings.servers;
-    if (settings.keepFallbackResolvers)
-    {
-        for (const auto &server : g_saved.fallbackServers)
-        {
-            if (std::find(desired.begin(), desired.end(), server) == desired.end())
-                desired.push_back(server);
-        }
-    }
 
     std::string writeError;
     if (!writeAndVerify(serviceId, info.name, desired, &writeError))

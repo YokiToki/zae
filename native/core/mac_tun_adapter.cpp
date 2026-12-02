@@ -16,6 +16,7 @@
 #include <openvpn/tun/mac/client/tunsetup.hpp>
 
 #include "zae/core/mac_dns.hpp"
+#include "zae/core/network_safety.hpp"
 #include "zae/core/route_manager.hpp"
 
 #include <algorithm>
@@ -205,6 +206,15 @@ struct MacTunAdapter::Impl {
 
     /// Предупреждения о маршрутах, не применённых из-за конфликта.
     std::vector<std::string> routeWarnings;
+
+    /// Разрешил ли пользователь IPv6 явно.
+    bool ipv6OptIn = false;
+
+    /// Требует ли профиль блокировки IPv6.
+    bool ipv6BlockRequested = false;
+
+    /// Контроллер kill switch: через него объявляется блокировка IPv6.
+    std::shared_ptr<macpf::KillSwitch> killSwitch;
 };
 
 MacTunAdapter::MacTunAdapter()
@@ -242,6 +252,62 @@ int MacTunAdapter::establishConfig(openvpn::TunBuilderCapture& capture, std::str
     {
         std::lock_guard<std::mutex> lock(impl_->mutex);
         impl_->routeWarnings = routeWarnings;
+    }
+
+    // Политика IPv6.
+    //
+    // По умолчанию IPv6 заблокирован: в full-туннеле маршрут по умолчанию
+    // для IPv6 не должен уходить в туннель (иначе трафик ушёл бы мимо
+    // туннеля), в split-туннеле IPv6 разрешается только по явному opt-in
+    // пользователя.
+    //
+    // Решение принимает чистая логика (decideIpv6Policy), а здесь оно
+    // переносится в систему: интерфейс не настраивается под IPv6, а
+    // исходящий IPv6 блокируется правилом pf.
+    bool ipv6OptIn = false;
+    bool ipv6BlockRequested = false;
+    std::shared_ptr<macpf::KillSwitch> killSwitch;
+    {
+        std::lock_guard<std::mutex> lock(impl_->mutex);
+        ipv6OptIn = impl_->ipv6OptIn;
+        ipv6BlockRequested = impl_->ipv6BlockRequested;
+        killSwitch = impl_->killSwitch;
+    }
+
+    bool tunnelHasIpv6 = false;
+    for (const auto& address : capture.tunnel_addresses) {
+        if (address.ipv6) {
+            tunnelHasIpv6 = true;
+            break;
+        }
+    }
+    if (!tunnelHasIpv6) {
+        for (const auto& route : capture.add_routes) {
+            if (route.ipv6) {
+                tunnelHasIpv6 = true;
+                break;
+            }
+        }
+    }
+
+    safety::Ipv6PolicyInput ipv6Input;
+    ipv6Input.fullTunnel = capture.reroute_gw.ipv4;
+    ipv6Input.userOptIn = ipv6OptIn;
+    ipv6Input.configRequestsBlock = ipv6BlockRequested || capture.block_ipv6;
+    ipv6Input.tunnelHasIpv6 = tunnelHasIpv6;
+
+    const safety::Ipv6Policy ipv6Policy = safety::decideIpv6Policy(ipv6Input);
+
+    if (ipv6Policy.blockIPv6) {
+        // Ядро не настраивает IPv6 в интерфейсе, и маршруты IPv6 не
+        // применяются: они остались бы в обход туннеля.
+        capture.block_ipv6 = true;
+    }
+
+    if (killSwitch) {
+        // Исходящий IPv6 блокируется на уровне системы: иначе он ушёл бы
+        // в обход туннеля по обычному интерфейсу.
+        killSwitch->setIpv6Blocked(ipv6Policy.blockIPv6);
     }
 
     impl_->setup.reset(new openvpn::TunMac::Setup());
@@ -363,6 +429,30 @@ void MacTunAdapter::setSessionId(const std::string& sessionId) {
     }
     std::lock_guard<std::mutex> lock(impl_->mutex);
     impl_->sessionId = sessionId;
+}
+
+void MacTunAdapter::setIpv6OptIn(bool allowed) {
+    if (!impl_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->ipv6OptIn = allowed;
+}
+
+void MacTunAdapter::setIpv6BlockRequested(bool requested) {
+    if (!impl_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->ipv6BlockRequested = requested;
+}
+
+void MacTunAdapter::setKillSwitch(std::shared_ptr<macpf::KillSwitch> killSwitch) {
+    if (!impl_) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(impl_->mutex);
+    impl_->killSwitch = std::move(killSwitch);
 }
 
 void MacTunAdapter::teardown() noexcept {
