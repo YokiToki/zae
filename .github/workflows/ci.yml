@@ -130,6 +130,92 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+      # Сборка и проверка пакета macOS.
+      #
+      # Проверки идут внутри job'а Gradle, а не отдельным job'ом: пул
+      # macos-15 выдаёт два-три раннера одновременно, и отдельный запрос
+      # на macOS ждал раннер пятнадцать минут, после чего его отменяли.
+      # Два запроса (этот job и сборка нативного слоя) укладываются в
+      # доступность пула.
+      #
+      # Проверяется сам пакет, а не исходники: дефект с отсутствующим
+      # модулем java.sql прошёл мимо сборочных тестов и был найден только
+      # при запуске готового приложения.
+      - name: Сборка DMG
+        if: runner.os == 'macOS'
+        run: ./gradlew :desktopApp:packageDmg --stacktrace
+
+      - name: Проверка состава пакета
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
+          PLIST="$APP/Contents/Info.plist"
+          RUNTIME="$APP/Contents/runtime/Contents/Home"
+
+          test -d "$APP" || { echo "Собранный пакет не найден: $APP"; exit 1; }
+
+          # Минимальная версия системы: приложению нужен macOS 13.
+          MIN_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
+          echo "Минимальная версия: $MIN_VERSION"
+          test "$MIN_VERSION" = "13.0"
+
+          # Доступ к локальной сети: без этих ключей macOS 15 блокирует
+          # сопряжение по mDNS и локальный веб-сервер импорта файла.
+          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$PLIST"
+          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices' "$PLIST" | grep -q '_zae._tcp'
+
+          # Модуль java.sql: драйвер SQLite работает через JDBC. Compose
+          # выбирает модули runtime по классpath, и java.sql в список не
+          # попадает, из-за чего приложение падало при открытии базы.
+          grep -q 'java\.sql' "$RUNTIME/release" || {
+            echo "В runtime пакета нет модуля java.sql:"
+            cat "$RUNTIME/release"
+            exit 1
+          }
+          jimage list "$RUNTIME/lib/modules" | grep -q 'java/sql/DriverManager' || {
+            echo "В runtime пакета нет класса java.sql.DriverManager"
+            exit 1
+          }
+
+      # Приложение должно запускаться: именно этот шаг ловит нехватку
+      # модулей в runtime и другие дефекты упаковки.
+      - name: Проверка запуска собранного приложения
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
+          LOG="${RUNNER_TEMP}/zae-launch.log"
+
+          "$APP/Contents/MacOS/ZAE" > "$LOG" 2>&1 &
+          APP_PID=$!
+          sleep 25
+
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "Приложение завершилось сразу после запуска. Журнал:"
+            cat "$LOG"
+            exit 1
+          fi
+
+          # Приложение живо: проверяем, что в журнале нет ошибок запуска.
+          if grep -qE 'NoClassDefFoundError|Error was captured in composition' "$LOG"; then
+            echo "Приложение запустилось с ошибками. Журнал:"
+            cat "$LOG"
+            exit 1
+          fi
+
+          echo "Приложение запущено, ошибок в журнале нет"
+          kill "$APP_PID" 2>/dev/null || true
+
+      - name: Публикация DMG
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zae-macos-dmg
+          path: desktopApp/build/compose/binaries/main/dmg/*.dmg
+          retention-days: 14
+          if-no-files-found: error
+
   native-macos:
     name: Нативный слой (macOS arm64, санитайзеры и стресс-тест)
     runs-on: macos-15
@@ -230,103 +316,6 @@ jobs:
       - name: Сборка
         working-directory: native
         run: cmake --build --preset android-arm64-v8a
-
-  macos-package:
-    name: Пакет macOS (DMG)
-    # Раннер macos-15: пул выдаёт три раннера одновременно, и после
-    # объединения нативных job'ов запросов на macOS ровно три. Пул
-    # macos-26 оказался нестабильным: джоб там ждал раннер пятнадцать
-    # минут и был отменён.
-    runs-on: macos-15
-    # Сборка DMG без проверки упаковки пропускала дефекты, из-за которых
-    # приложение падало при запуске: в runtime пакета не было модуля
-    # java.sql, нужного драйверу SQLite. Джоб собирает пакет так же, как
-    # релизный, и проверяет, что приложение в нём запускается.
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@017a9effdb900e5b5b2fddfb590a105619dca3c3 # v4.4.2
-
-      - name: Сборка DMG
-        run: ./gradlew :desktopApp:packageDmg --stacktrace
-
-      # Проверки содержимого пакета.
-      #
-      # Сборочные тесты проверяют исходники, а не собранный пакет: дефект
-      # с модулем java.sql прошёл мимо них и обнаружился только при запуске
-      # готового приложения.
-      - name: Проверка состава пакета
-        run: |
-          set -euo pipefail
-          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
-          PLIST="$APP/Contents/Info.plist"
-          RUNTIME="$APP/Contents/runtime/Contents/Home"
-
-          test -d "$APP" || { echo "Собранный пакет не найден: $APP"; exit 1; }
-
-          # Минимальная версия системы: приложению нужен macOS 13.
-          MIN_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$PLIST")"
-          echo "Минимальная версия: $MIN_VERSION"
-          test "$MIN_VERSION" = "13.0"
-
-          # Доступ к локальной сети: без этих ключей macOS 15 блокирует
-          # сопряжение по mDNS и локальный веб-сервер импорта файла.
-          /usr/libexec/PlistBuddy -c 'Print :NSLocalNetworkUsageDescription' "$PLIST"
-          /usr/libexec/PlistBuddy -c 'Print :NSBonjourServices' "$PLIST" | grep -q '_zae._tcp'
-
-          # Модуль java.sql: драйвер SQLite работает через JDBC. Compose
-          # выбирает модули runtime по классpath, и java.sql в список не
-          # попадает, из-за чего приложение падало при открытии базы.
-          grep -q 'java\.sql' "$RUNTIME/release" || {
-            echo "В runtime пакета нет модуля java.sql:"
-            cat "$RUNTIME/release"
-            exit 1
-          }
-          jimage list "$RUNTIME/lib/modules" | grep -q 'java/sql/DriverManager' || {
-            echo "В runtime пакета нет класса java.sql.DriverManager"
-            exit 1
-          }
-
-      # Приложение должно запускаться: именно этот шаг ловит нехватку
-      # модулей в runtime и другие дефекты упаковки.
-      - name: Проверка запуска собранного приложения
-        run: |
-          set -euo pipefail
-          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
-          LOG="${RUNNER_TEMP}/zae-launch.log"
-
-          "$APP/Contents/MacOS/ZAE" > "$LOG" 2>&1 &
-          APP_PID=$!
-          sleep 25
-
-          if ! kill -0 "$APP_PID" 2>/dev/null; then
-            echo "Приложение завершилось сразу после запуска. Журнал:"
-            cat "$LOG"
-            exit 1
-          fi
-
-          # Приложение живо: проверяем, что в журнале нет ошибок запуска.
-          if grep -qE 'NoClassDefFoundError|Error was captured in composition' "$LOG"; then
-            echo "Приложение запустилось с ошибками. Журнал:"
-            cat "$LOG"
-            exit 1
-          fi
-
-          echo "Приложение запущено, ошибок в журнале нет"
-          kill "$APP_PID" 2>/dev/null || true
-
-      - name: Публикация DMG
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: zae-macos-dmg
-          path: desktopApp/build/compose/binaries/main/dmg/*.dmg
-          retention-days: 14
-          if-no-files-found: error
 
   artifacts:
     name: Артефакты сборки
