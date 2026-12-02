@@ -1,10 +1,6 @@
 package io.github.yokitoki.zae.tv.ui
 
-import android.app.Activity
-import android.net.VpnService
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
