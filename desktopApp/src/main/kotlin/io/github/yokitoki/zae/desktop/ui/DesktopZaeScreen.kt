@@ -65,6 +65,8 @@ import io.github.yokitoki.zae.shared.resources.import_file_too_large
 import io.github.yokitoki.zae.shared.resources.import_file_unreadable
 import io.github.yokitoki.zae.shared.resources.import_file_wrong_extension
 import io.github.yokitoki.zae.shared.resources.import_profile_action
+import io.github.yokitoki.zae.shared.resources.import_profile_drop_hint
+import io.github.yokitoki.zae.shared.resources.import_profile_failed
 import io.github.yokitoki.zae.shared.resources.import_profile_hint
 import io.github.yokitoki.zae.shared.resources.pairing_open_action
 import io.github.yokitoki.zae.shared.resources.pairing_title
@@ -188,8 +190,13 @@ fun DesktopZaeScreen(
 
         importError?.let { reason ->
             Text(
-                text = stringResource(reason.messageResource()),
+                text = stringResource(Res.string.import_profile_failed),
                 style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.danger,
+            )
+            Text(
+                text = stringResource(reason.messageResource()),
+                style = MaterialTheme.typography.bodySmall,
                 color = tokens.colors.danger,
             )
         }
@@ -359,7 +366,7 @@ internal fun DesktopToolbar(
  * Список профилей: из них запускаются новые туннели.
  */
 @Composable
-private fun DesktopProfilesColumn(
+internal fun DesktopProfilesColumn(
     profiles: List<Profile>,
     sessions: List<TunnelSession>,
     selectedProfileId: ProfileId?,
@@ -378,6 +385,9 @@ private fun DesktopProfilesColumn(
 
         if (profiles.isEmpty()) {
             EmptyHint(DesktopStrings.emptyProfiles())
+            // Перетаскивание — самый быстрый путь импорта, поэтому пустой
+            // список подсказывает его явно.
+            EmptyHint(stringResource(Res.string.import_profile_drop_hint))
         }
 
         profiles.forEach { profile ->
