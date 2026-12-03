@@ -162,11 +162,20 @@ internal fun WindowScope.rememberFullscreenState(): androidx.compose.runtime.Sta
  */
 internal fun isWindowFullscreen(window: java.awt.Window): Boolean {
     val configuration = window.graphicsConfiguration ?: return false
-    val bounds = configuration.bounds
-    val device = configuration.device
-    val screen = device.defaultConfiguration.bounds
-    return bounds.width >= screen.width && bounds.height >= screen.height
+    return isFullscreen(configuration.bounds, configuration.device.defaultConfiguration.bounds)
 }
+
+/**
+ * Определяет, занимает ли окно весь экран.
+ *
+ * @param windowBounds границы окна.
+ * @param screenBounds границы экрана.
+ * @return true, если окно занимает весь экран.
+ */
+internal fun isFullscreen(
+    windowBounds: java.awt.Rectangle,
+    screenBounds: java.awt.Rectangle,
+): Boolean = windowBounds.width >= screenBounds.width && windowBounds.height >= screenBounds.height
 
 /**
  * Высота области заголовка.

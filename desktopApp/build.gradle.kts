@@ -21,6 +21,10 @@ dependencies {
     // Драйвер SQLite для локальной базы метаданных профилей.
     implementation(libs.sqldelight.sqlite.driver)
     testImplementation(kotlin("test"))
+    // Проверки интерфейса рисуют настоящий Compose: так видно, что
+    // экран действительно собирается и показывает нужные надписи.
+    @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+    testImplementation(compose.uiTest)
 }
 
 kotlin {
