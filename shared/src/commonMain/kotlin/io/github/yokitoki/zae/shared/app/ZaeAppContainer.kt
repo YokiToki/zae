@@ -1,5 +1,6 @@
 package io.github.yokitoki.zae.shared.app
 
+import io.github.yokitoki.zae.shared.db.SqlDelightAppSettingsStore
 import io.github.yokitoki.zae.shared.db.SqlDelightPairedDeviceStore
 import io.github.yokitoki.zae.shared.db.SqlDelightProfileMetadataStore
 import io.github.yokitoki.zae.shared.db.ZaeDatabase
@@ -8,6 +9,7 @@ import io.github.yokitoki.zae.shared.engine.DefaultTunnelEngine
 import io.github.yokitoki.zae.shared.ovpn.ProfileImporter
 import io.github.yokitoki.zae.shared.ovpn.ProfileStorage
 import io.github.yokitoki.zae.shared.pairing.DeviceRevocationChecker
+import io.github.yokitoki.zae.shared.ui.state.AppSettingsStateHolder
 import io.github.yokitoki.zae.shared.ui.state.ConnectionStateHolder
 import io.github.yokitoki.zae.shared.ui.state.PairingStateHolder
 import io.github.yokitoki.zae.shared.ui.state.ProfilesStateHolder
@@ -68,6 +70,14 @@ class ZaeAppContainer(
     val pairingHolder = PairingStateHolder(
         store = pairedDeviceStore,
         revocationChecker = DeviceRevocationChecker(pairedDeviceStore),
+        scope = scope,
+    )
+
+    /**
+     * Состояние настроек приложения.
+     */
+    val settingsHolder = AppSettingsStateHolder(
+        store = SqlDelightAppSettingsStore(database),
         scope = scope,
     )
 

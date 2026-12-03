@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -32,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.components.ConnectButton
+import io.github.yokitoki.zae.shared.design.components.ConnectionRow
 import io.github.yokitoki.zae.shared.design.components.Ipv6Toggle
 import io.github.yokitoki.zae.shared.design.components.StateIndicator
 import io.github.yokitoki.zae.shared.design.components.StatusRow
@@ -46,6 +49,10 @@ import io.github.yokitoki.zae.shared.domain.TunnelType
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
 import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.delete_confirm_action
+import io.github.yokitoki.zae.shared.resources.delete_confirm_text
+import io.github.yokitoki.zae.shared.resources.delete_confirm_text_active
+import io.github.yokitoki.zae.shared.resources.delete_confirm_title
 import io.github.yokitoki.zae.shared.resources.pairing_open_action
 import io.github.yokitoki.zae.shared.resources.pairing_title
 import org.jetbrains.compose.resources.stringResource
@@ -69,6 +76,7 @@ fun DesktopZaeScreen(
     controller: DesktopAppController,
     onHideWindow: () -> Unit,
     onQuit: () -> Unit,
+    onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -79,21 +87,12 @@ fun DesktopZaeScreen(
     val errorMessage by controller.errorMessage.collectAsState()
 
     val activeSession = controller.activeSession(sessions, uiState)
+
+    // Конфигурация, удаление которой подтверждается пользователем;
+    // `null` — окно подтверждения закрыто.
+    var deletingProfile by remember { mutableStateOf<Profile?>(null) }
     val activeProfile = controller.activeProfile(sessions, uiState, profilesState)
     val hasTunnel = sessions.any { it.isOccupyingSlot }
-
-    // Сопряжение — отдельный экран: пока он открыт, основной не
-    // показывается, чтобы не путать управление туннелями и переносом
-    // профилей.
-    var pairingVisible by remember { mutableStateOf(false) }
-
-    if (pairingVisible) {
-        DesktopPairingScreen(
-            controller = controller,
-            onBack = { pairingVisible = false },
-        )
-        return
-    }
 
     // Выбор пользователя приводится в соответствие со списком сессий:
     // после отключения активным становится первый работающий туннель.
@@ -101,11 +100,13 @@ fun DesktopZaeScreen(
         controller.syncSelection(sessions)
     }
 
+    // Узкая колонка: окно на macOS узкое, поэтому разделы идут друг под
+    // другом. Экран «Туннели» сохраняется — он нужен для диагностики.
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.colors.background)
-            .padding(tokens.spacing.large),
+            .padding(tokens.spacing.medium),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
     ) {
         DesktopToolbar(
@@ -113,23 +114,32 @@ fun DesktopZaeScreen(
             onToggleConnection = controller::toggleConnection,
             onDisconnectAll = controller::disconnectAll,
             onRefresh = controller::refreshProfiles,
-            onOpenPairing = { pairingVisible = true },
+            onOpenPairing = onOpenPairing,
             onHideWindow = onHideWindow,
             onQuit = onQuit,
         )
 
-        Row(
-            modifier = Modifier.weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
         ) {
+            DesktopDetailsColumn(
+                session = activeSession,
+                profile = activeProfile,
+                onToggleConnection = controller::toggleConnection,
+                onDelete = { activeProfile?.let { deletingProfile = it } },
+            )
+
             DesktopProfilesColumn(
                 profiles = profilesState.profiles,
                 sessions = sessions,
                 selectedProfileId = uiState.selectedProfileId,
                 onSelectProfile = controller::selectProfile,
                 onConnect = controller::connect,
+                onDelete = { profile -> deletingProfile = profile },
                 onIpv6AllowedChange = controller::setIpv6Allowed,
-                modifier = Modifier.weight(1f),
             )
 
             DesktopTunnelsColumn(
@@ -138,14 +148,6 @@ fun DesktopZaeScreen(
                 activeSessionId = activeSession?.id,
                 onSelectSession = controller::selectSession,
                 onDisconnect = controller::disconnect,
-                modifier = Modifier.weight(1f),
-            )
-
-            DesktopDetailsColumn(
-                session = activeSession,
-                profile = activeProfile,
-                onToggleConnection = controller::toggleConnection,
-                modifier = Modifier.width(280.dp),
             )
         }
 
@@ -156,6 +158,28 @@ fun DesktopZaeScreen(
                 color = tokens.colors.danger,
             )
         }
+    }
+
+    val profile = deletingProfile
+    if (profile != null) {
+        val active = sessions.any { it.profileId == profile.id && it.state.isActive }
+        DesktopConfirmDialog(
+            title = stringResource(Res.string.delete_confirm_title),
+            text = stringResource(
+                if (active) {
+                    Res.string.delete_confirm_text_active
+                } else {
+                    Res.string.delete_confirm_text
+                },
+                profile.name,
+            ),
+            confirmLabel = stringResource(Res.string.delete_confirm_action),
+            onConfirm = {
+                controller.deleteProfile(profile.id)
+                deletingProfile = null
+            },
+            onDismiss = { deletingProfile = null },
+        )
     }
 }
 
@@ -239,13 +263,13 @@ private fun DesktopProfilesColumn(
     selectedProfileId: ProfileId?,
     onSelectProfile: (ProfileId?) -> Unit,
     onConnect: (Profile) -> Unit,
+    onDelete: (Profile) -> Unit,
     onIpv6AllowedChange: (ProfileId, Boolean) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
     ) {
         SectionTitle(DesktopStrings.sectionProfiles())
@@ -266,6 +290,7 @@ private fun DesktopProfilesColumn(
                     selected = profile.id == selectedProfileId,
                     onSelect = { onSelectProfile(profile.id) },
                     onConnect = { onConnect(profile) },
+                    onDelete = { onDelete(profile) },
                 )
 
                 // Переключатель IPv6 есть только у раздельного туннеля:
@@ -292,6 +317,7 @@ private fun ProfileRow(
     selected: Boolean,
     onSelect: () -> Unit,
     onConnect: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val tokens = zaeTokens()
     val shape = RoundedCornerShape(tokens.radii.medium)
@@ -334,6 +360,17 @@ private fun ProfileRow(
             tooltip = DesktopStrings.tooltipProfileConnect(),
             onClick = onConnect,
         )
+
+        // Удаление конфигурации требует подтверждения: профиль нельзя
+        // восстановить, а по нему может идти подключение.
+        Text(
+            text = "✕",
+            style = MaterialTheme.typography.labelLarge,
+            color = tokens.colors.muted,
+            modifier = Modifier
+                .clickable(onClick = onDelete)
+                .padding(tokens.spacing.extraSmall),
+        )
     }
 }
 
@@ -350,12 +387,11 @@ private fun DesktopTunnelsColumn(
     activeSessionId: SessionId?,
     onSelectSession: (SessionId?) -> Unit,
     onDisconnect: (SessionId) -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
 
     Column(
-        modifier = modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
     ) {
         SectionTitle(DesktopStrings.sectionTunnels())
@@ -452,18 +488,28 @@ private fun DesktopDetailsColumn(
     session: TunnelSession?,
     profile: Profile?,
     onToggleConnection: () -> Unit,
-    modifier: Modifier = Modifier,
+    onDelete: () -> Unit,
 ) {
     val tokens = zaeTokens()
 
     Column(
-        modifier = modifier
-            .fillMaxSize()
+        modifier = Modifier
+            .fillMaxWidth()
             .background(tokens.colors.surface, RoundedCornerShape(tokens.radii.medium))
             .padding(tokens.spacing.medium),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // Строка подключения: общий компонент обеих платформ. В ней
+        // собраны состояние, имя профиля и время соединения.
+        ConnectionRow(
+            state = session?.state ?: TunnelState.IDLE,
+            profileName = profile?.name.orEmpty(),
+            connectedSeconds = session?.stats?.connectedSeconds ?: 0,
+            onAction = onToggleConnection,
+            onDelete = if (profile != null) onDelete else null,
+        )
+
         ConnectButton(
             state = session?.state ?: TunnelState.IDLE,
             enabled = profile != null,

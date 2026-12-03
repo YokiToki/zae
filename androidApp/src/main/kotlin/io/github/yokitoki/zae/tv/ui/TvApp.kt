@@ -2,18 +2,16 @@ package io.github.yokitoki.zae.tv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,25 +24,24 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.app.ZaeAppContainer
-import io.github.yokitoki.zae.shared.design.components.formatBytes
-import io.github.yokitoki.zae.shared.design.components.trafficUnits
+import io.github.yokitoki.zae.shared.design.components.ZaeBanner
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.discovery.DeviceDiscovery
 import io.github.yokitoki.zae.shared.domain.AuthChallenge
 import io.github.yokitoki.zae.shared.domain.AuthResponse
-import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.resources.Res
 import io.github.yokitoki.zae.shared.resources.pairing_open_action
+import io.github.yokitoki.zae.shared.resources.screen_back_action
+import io.github.yokitoki.zae.shared.resources.screen_configs_title
+import io.github.yokitoki.zae.shared.resources.screen_settings_title
 import io.github.yokitoki.zae.tv.R
 import io.github.yokitoki.zae.tv.navigation.TvDestination
 import io.github.yokitoki.zae.tv.navigation.TvNavigationStack
@@ -58,6 +55,9 @@ import org.jetbrains.compose.resources.stringResource as sharedStringResource
  * Экран собирает общий код приложения и платформенные правила телевизора:
  * навигацию с аппаратной кнопкой «Назад», явную индикацию фокуса и
  * безопасные отступы от системного интерфейса.
+ *
+ * Раскладка повторяет прототип: шапка с баннером и переходами, под ней
+ * содержимое текущего экрана.
  *
  * @param container сборка общего кода приложения.
  * @param discovery обнаружение соседних устройств.
@@ -82,339 +82,131 @@ fun TvApp(
 
     val context = LocalContext.current
     val controller = remember(context) { TvConnectionController(context, container) }
-
-    when (current) {
-        is TvDestination.Root -> TvRootScreen(
-            container = container,
-            controller = controller,
-            onOpenProfile = { profile ->
-                navigation.push(TvDestination.ProfileDetails(profile.id))
-            },
-            onOpenPairing = {
-                navigation.push(TvDestination.Pairing)
-            },
-            modifier = modifier,
-        )
-
-        is TvDestination.ProfileDetails -> TvProfileDetailsScreen(
-            profileId = current.profileId,
-            container = container,
-            controller = controller,
-            onBack = { navigation.pop() },
-            modifier = modifier,
-        )
-
-        is TvDestination.Pairing -> TvPairingScreen(
-            container = container,
-            discovery = discovery,
-            onBack = { navigation.pop() },
-            modifier = modifier,
-        )
-    }
-}
-
-/**
- * Корневой экран: список профилей и кнопка соединения.
- *
- * @param container сборка общего кода приложения.
- * @param controller действия подключения.
- * @param onOpenProfile вызывается при выборе профиля.
- * @param onOpenPairing вызывается при переходе к сопряжению.
- * @param modifier модификатор макета.
- */
-@Composable
-fun TvRootScreen(
-    container: ZaeAppContainer,
-    controller: TvConnectionController,
-    onOpenProfile: (Profile) -> Unit,
-    onOpenPairing: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = zaeTokens()
-
-    val profilesState by container.profilesHolder.state.collectAsState()
-    val sessions by container.connectionHolder.sessions.collectAsState()
-    val sharedError by container.connectionHolder.errorMessage.collectAsState()
-    val isBusy by container.connectionHolder.isBusy.collectAsState()
-    val controllerMessage by controller.message.collectAsState()
-    val vpnSnapshot by rememberVpnSnapshot()
-
-    val session = sessions.firstOrNull { it.state.isActive } ?: sessions.firstOrNull()
-    val tunnelState = session?.state ?: TunnelState.IDLE
-    val selectedProfile = profilesState.profiles
-        .firstOrNull { it.id == profilesState.selectedProfileId }
-        ?: profilesState.profiles.firstOrNull()
-
-    val connectFocus = remember { FocusRequester() }
-    val focusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-
-    val context = LocalContext.current
     val requestConnect = rememberConsentRequest(controller)
 
-    // Профили перечитываются при открытии экрана: список мог измениться
-    // импортом или удалением.
-    LaunchedEffect(Unit) {
-        container.profilesHolder.refresh()
-    }
-
-    // Фокус возвращается на выбранный профиль: после возврата с вложенного
-    // экрана пользователь продолжает с того места, где остановился.
-    LaunchedEffect(Unit) {
-        withFrameNanos { }
-        val target = selectedProfile?.let { focusRequesters[it.id.value] }
-        if (target != null) {
-            runCatching { target.requestFocus() }
-        } else {
-            runCatching { connectFocus.requestFocus() }
-        }
-    }
-
-    // Отзыв разрешения VPN возвращает фокус на управляющий элемент —
-    // кнопку подключения, которой пользователь инициировал туннель.
-    val revokeReason = stringResource(R.string.tv_error_vpn_revoked)
-    LaunchedEffect(session?.state, session?.errorMessage) {
-        if (session?.state == TunnelState.ERROR && session.errorMessage == revokeReason) {
-            runCatching { connectFocus.requestFocus() }
-        }
-    }
-
-    val units = trafficUnits()
-
-    Row(
+    Column(
         modifier = modifier
             .fillMaxSize()
             // Безопасная зона: содержимое не заезжает под системный
             // интерфейс телевизора (часы, системные уведомления).
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(tokens.spacing.large),
-        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.large),
+            .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        Column(
-            modifier = Modifier
-                .weight(0.45f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
-        ) {
-            Text(
-                text = stringResource(R.string.app_name),
-                style = MaterialTheme.typography.displayMedium,
-                color = tokens.colors.onBackground,
-            )
-            Text(
-                text = stringResource(R.string.tv_profiles_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = tokens.colors.muted,
-            )
+        TvHeader(
+            current = current,
+            onOpenConfigs = { navigation.push(TvDestination.Configs) },
+            onOpenPairing = { navigation.push(TvDestination.Pairing) },
+            onOpenSettings = { navigation.push(TvDestination.Settings) },
+            onBack = { navigation.pop() },
+        )
 
-            if (profilesState.isEmpty) {
-                Text(
-                    text = stringResource(R.string.tv_profiles_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = tokens.colors.onBackground,
-                )
-                Text(
-                    text = stringResource(R.string.tv_profiles_empty_hint),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.muted,
-                )
-            } else {
-                profilesState.orderedProfiles.forEach { profile ->
-                    val requester = remember(profile.id) {
-                        FocusRequester().also { focusRequesters[profile.id.value] = it }
-                    }
-                    TvProfileItem(
-                        profile = profile,
-                        isSelected = profile.id == selectedProfile?.id,
-                        focusRequester = requester,
-                        onActivate = {
-                            container.profilesHolder.selectProfile(profile.id)
-                            onOpenProfile(profile)
-                        },
-                    )
-                }
-            }
-
-            // Сопряжение — отдельная задача, а не часть управления
-            // туннелем: пункт открывает собственный экран.
-            TvFocusable(
-                onActivate = onOpenPairing,
-                shape = RoundedCornerShape(16.dp),
-            ) { focused ->
-                Text(
-                    text = sharedStringResource(Res.string.pairing_open_action),
-                    modifier = Modifier.padding(tokens.spacing.medium),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (focused) tokens.colors.primary else tokens.colors.onSurface,
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.tv_hint_dpad),
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.muted,
-            )
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(0.55f)
-                .fillMaxHeight(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(tokens.spacing.large, Alignment.CenterVertically),
-        ) {
-            TvConnectButton(
-                state = tunnelState,
-                enabled = !isBusy,
-                focusRequester = connectFocus,
-                onActivate = {
+        when (current) {
+            is TvDestination.Root -> TvHomeScreen(
+                container = container,
+                controller = controller,
+                onConnect = { profile ->
                     // Пока сессия занимает туннель (в том числе ждёт
                     // учётных данных), кнопка отключает её, а не начинает
                     // второе подключение.
-                    if (tunnelState.occupiesTunnel) {
+                    val session = container.connectionHolder.sessions.value
+                        .firstOrNull { it.state.isActive }
+                    val state = session?.state ?: TunnelState.IDLE
+                    if (state.occupiesTunnel) {
                         controller.disconnect()
                     } else {
-                        selectedProfile?.let { profile -> requestConnect(profile) }
+                        requestConnect(profile)
                     }
                 },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = tokensPadding()),
             )
 
-            Text(
-                text = tunnelState.localizedStateLabel(),
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.onSurface,
+            is TvDestination.Configs -> TvConfigsScreen(
+                container = container,
+                onProfileSelected = { navigation.popToRoot() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = tokensPadding()),
             )
 
-            if (session != null) {
-                Text(
-                    text = "↓ ${formatBytes(session.stats.bytesIn, units)}   " +
-                        "↑ ${formatBytes(session.stats.bytesOut, units)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.muted,
-                )
-            }
+            is TvDestination.Settings -> TvSettingsScreen(
+                container = container,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = tokensPadding()),
+            )
 
-            val message = controllerMessage ?: sharedError ?: session?.errorMessage
-            if (message != null) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.danger,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            is TvDestination.ProfileDetails -> TvProfileDetailsScreen(
+                profileId = current.profileId,
+                container = container,
+                controller = controller,
+                onBack = { navigation.pop() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = tokensPadding()),
+            )
 
-            if (vpnSnapshot.phase == VpnState.Phase.Revoked) {
-                Text(
-                    text = revokeReason,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.danger,
-                    textAlign = TextAlign.Center,
-                )
-            }
-
-            Text(
-                text = stringResource(R.string.tv_hint_back_root),
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.muted,
+            is TvDestination.Pairing -> TvPairingScreen(
+                container = container,
+                discovery = discovery,
+                onBack = { navigation.pop() },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = tokensPadding()),
             )
         }
-    }
-
-    // Запрос сервера на логин и пароль либо на одноразовый код: окно
-    // телевизорное, с экранной клавиатурой.
-    val challenge = session?.authChallenge?.takeIf { tunnelState == TunnelState.AUTHENTICATING }
-    val challengeKey = "${session?.id?.value}|${challenge?.prompt}"
-
-    // Отменённый запрос не показывается снова: пока сессия ждёт ответа,
-    // состояние не меняется, и окно всплывало бы при каждом кадре.
-    var dismissedChallenge by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(challengeKey) { dismissedChallenge = null }
-
-    if (challenge is AuthChallenge.DynamicChallenge && challengeKey != dismissedChallenge) {
-        TvOtpDialog(
-            challenge = challenge,
-            onSubmit = { code ->
-                container.connectionHolder.respondToAuth(AuthResponse.DynamicCode(code))
-            },
-            onCancel = {
-                dismissedChallenge = challengeKey
-                container.connectionHolder.cancelAuth()
-            },
-        )
-    } else if (challenge != null && challengeKey != dismissedChallenge) {
-        TvAuthDialog(
-            challenge = challenge,
-            onSubmit = { username, password ->
-                container.connectionHolder.respondToAuth(
-                    AuthResponse.Credentials(username, password),
-                )
-            },
-            onCancel = {
-                dismissedChallenge = challengeKey
-                container.connectionHolder.cancelAuth()
-            },
-        )
     }
 }
 
 /**
- * Элемент списка профилей.
+ * Шапка приложения: баннер и переходы между экранами.
  *
- * @param profile профиль.
- * @param isSelected выбран ли профиль.
- * @param focusRequester запросчик фокуса элемента.
- * @param onActivate действие по «OK».
+ * На вложенном экране вместо переходов показывается кнопка «Назад»:
+ * на телевизоре пользователь может не знать про аппаратную кнопку.
+ *
+ * @param current текущий экран.
+ * @param onOpenConfigs переход к конфигурациям.
+ * @param onOpenPairing переход к сопряжению.
+ * @param onOpenSettings переход к настройкам.
+ * @param onBack возврат назад.
  */
 @Composable
-private fun TvProfileItem(
-    profile: Profile,
-    isSelected: Boolean,
-    focusRequester: FocusRequester,
-    onActivate: () -> Unit,
+private fun TvHeader(
+    current: TvDestination,
+    onOpenConfigs: () -> Unit,
+    onOpenPairing: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val tokens = zaeTokens()
-    val typeLabel = stringResource(
-        if (profile.tunnelType.isFullTunnel) {
-            R.string.tv_type_full
-        } else {
-            R.string.tv_type_split
-        },
-    )
 
-    TvFocusable(
-        onActivate = onActivate,
-        focusRequester = focusRequester,
-        shape = RoundedCornerShape(16.dp),
-    ) { focused ->
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(tokens.spacing.medium),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
-        ) {
-            Text(
-                text = profile.name,
-                style = MaterialTheme.typography.titleMedium,
-                color = tokens.colors.onSurface,
-            )
-            Text(
-                text = typeLabel,
-                style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.muted,
-            )
-            if (isSelected) {
-                Text(
-                    text = "●",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.primary,
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = tokens.spacing.large, vertical = tokens.spacing.medium),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        ZaeBanner(modifier = Modifier.size(width = 160.dp, height = 90.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(tokens.spacing.medium)) {
+            if (current is TvDestination.Root) {
+                TvHeaderButton(
+                    label = sharedStringResource(Res.string.screen_configs_title),
+                    onActivate = onOpenConfigs,
                 )
-            }
-            if (focused) {
-                Text(
-                    text = "▶",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.primary,
+                TvHeaderButton(
+                    label = sharedStringResource(Res.string.pairing_open_action),
+                    onActivate = onOpenPairing,
+                )
+                TvHeaderButton(
+                    label = sharedStringResource(Res.string.screen_settings_title),
+                    onActivate = onOpenSettings,
+                )
+            } else {
+                TvHeaderButton(
+                    label = sharedStringResource(Res.string.screen_back_action),
+                    onActivate = onBack,
                 )
             }
         }
@@ -422,48 +214,40 @@ private fun TvProfileItem(
 }
 
 /**
- * Крупная кнопка соединения для телевизора.
+ * Кнопка шапки.
  *
- * @param state состояние туннеля.
- * @param enabled доступна ли кнопка.
- * @param focusRequester запросчик фокуса кнопки.
+ * @param label надпись на кнопке.
  * @param onActivate действие по «OK».
  */
 @Composable
-private fun TvConnectButton(
-    state: TunnelState,
-    enabled: Boolean,
-    focusRequester: FocusRequester,
+private fun TvHeaderButton(
+    label: String,
     onActivate: () -> Unit,
 ) {
     val tokens = zaeTokens()
-    val label = stringResource(
-        if (state.occupiesTunnel) {
-            R.string.tv_disconnect
-        } else {
-            R.string.tv_connect
-        },
-    )
 
     TvFocusable(
         onActivate = onActivate,
-        enabled = enabled,
-        focusRequester = focusRequester,
-        shape = CircleShape,
+        shape = RoundedCornerShape(tokens.radii.small),
+        backgroundColor = tokens.colors.control,
     ) { focused ->
-        Box(
-            modifier = Modifier.size(tokens.sizes.connectButtonSize),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleLarge,
-                color = if (focused) tokens.colors.primary else tokens.colors.onSurface,
-                textAlign = TextAlign.Center,
-            )
-        }
+        Text(
+            text = label,
+            modifier = Modifier.padding(
+                horizontal = tokens.spacing.large,
+                vertical = tokens.spacing.medium,
+            ),
+            style = MaterialTheme.typography.titleMedium,
+            color = if (focused) tokens.colors.primary else tokens.colors.onBackground,
+        )
     }
 }
+
+/**
+ * Горизонтальный отступ содержимого экрана.
+ */
+@Composable
+private fun tokensPadding(): androidx.compose.ui.unit.Dp = zaeTokens().spacing.large
 
 /**
  * Состояние VPN, доступное интерфейсу.

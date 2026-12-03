@@ -1,0 +1,60 @@
+<resources>
+    <string name="app_name">ZAE</string>
+    <string name="vpn_notification_channel">VPN-соединение</string>
+    <string name="vpn_notification_title">VPN подключён</string>
+    <string name="vpn_notification_text">Трафик защищён</string>
+    <string name="vpn_notification_connecting">Подключение…</string>
+    <string name="vpn_notification_reconnecting">Восстановление соединения…</string>
+    <string name="vpn_notification_failed">Соединение не установлено</string>
+    <string name="vpn_notification_revoked">Разрешение VPN отозвано</string>
+    <string name="vpn_notification_blocked">Трафик заблокирован: нет соединения</string>
+
+    <!-- Экран Android TV: навигация и подсказки. -->
+    <string name="tv_hint_dpad">Стрелки — перемещение, OK — выбор</string>
+    <string name="tv_hint_back_root">Назад — выход из приложения</string>
+    <string name="tv_hint_back_nested">Назад — вернуться к списку профилей</string>
+    <string name="tv_action_back">Назад</string>
+    <string name="tv_profiles_title">Профили</string>
+    <string name="tv_profiles_empty">Профилей пока нет</string>
+    <string name="tv_profiles_empty_hint">Импортируйте файл .ovpn, чтобы подключиться</string>
+
+    <!-- Состояния туннеля на телевизоре. -->
+    <string name="tv_state_idle">Не подключено</string>
+    <string name="tv_state_connecting">Подключение…</string>
+    <string name="tv_state_authenticating">Ожидает ввода данных</string>
+    <string name="tv_state_connected">Подключено</string>
+    <string name="tv_state_disconnecting">Отключение…</string>
+    <string name="tv_state_error">Ошибка</string>
+
+    <!-- Действия подключения. -->
+    <string name="tv_connect">Подключиться</string>
+    <string name="tv_disconnect">Отключить</string>
+    <string name="tv_type_full">Полный туннель</string>
+    <string name="tv_type_split">Раздельный туннель</string>
+
+    <!-- Сведения о профиле и диагностика. -->
+    <string name="tv_profile_unknown">Профиль не найден</string>
+    <string name="tv_label_type">Тип туннеля:</string>
+    <string name="tv_label_server">Сервер:</string>
+    <string name="tv_value_unknown">нет данных</string>
+    <string name="tv_diag_title">Диагностика туннеля</string>
+    <string name="tv_diag_interface">Интерфейс:</string>
+    <string name="tv_diag_mtu">MTU:</string>
+    <string name="tv_diag_dns">DNS:</string>
+    <string name="tv_diag_routes">Маршрутов:</string>
+
+    <!-- Экранная клавиатура на телевизоре. -->
+    <string name="tv_keyboard_hint">Введите данные с экранной клавиатуры: выберите поле и откройте клавиатуру</string>
+    <string name="tv_show_keyboard">Показать клавиатуру</string>
+    <string name="tv_auth_username">Логин</string>
+    <string name="tv_auth_password">Пароль</string>
+    <string name="tv_auth_submit">Подтвердить</string>
+    <string name="tv_auth_cancel">Отмена</string>
+    <string name="tv_auth_code">Код</string>
+    <string name="tv_auth_code_confirm">Ввести код</string>
+
+    <!-- Ошибки платформенного слоя. -->
+    <string name="tv_error_vpn_revoked">Разрешение VPN отозвано</string>
+    <string name="tv_error_vpn_consent_required">Разрешение на VPN не выдано</string>
+    <string name="tv_error_single_tunnel">Системный туннель уже работает: второй VPN-туннель запустить нельзя</string>
+</resources>

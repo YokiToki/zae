@@ -113,7 +113,8 @@ version 3 section 7» — дополнительным разрешением с
     mbedTLS                  2.28.4    Apache-2.0
     jsoncpp                  1.9.6     Public Domain / MIT
     xxHash                   0.8.0     BSD-2-Clause
-    Compose Multiplatform    1.12.2    Apache-2.0
+    Compose Multiplatform    1.13.0    Apache-2.0
+    Manrope (шрифт)          v23        SIL Open Font License 1.1
     Kotlin                   2.4.21    Apache-2.0
     AndroidX (androidx.tv,
     androidx.core, ...)      1.x       Apache-2.0
@@ -122,6 +123,14 @@ version 3 section 7» — дополнительным разрешением с
 Kotlinx Serialization, Ktor, SQLDelight, JmDNS, Gradle, Android Gradle
 Plugin, Android NDK), распространяются по Apache-2.0 либо MIT; точные версии
 фиксируются в `gradle/libs.versions.toml`.
+
+Шрифт Manrope (начертания 400, 600, 700 и 800) включён в состав
+приложения как ресурс шрифтов в модуле `:shared`
+(`shared/src/commonMain/composeResources/font`). Manrope распространяется по
+SIL Open Font License 1.1: шрифт можно использовать, изменять и
+распространять, в том числе в составе приложения, при условии сохранения
+уведомления об авторских правах и запрета продажи шрифта отдельно.
+Текст лицензии: https://openfontlicense.org
 
 Примечание об отклонении от upstream: версия jsoncpp зафиксирована на 1.9.6
 вместо 1.8.4, используемой upstream, — версия 1.8.4 не собирается

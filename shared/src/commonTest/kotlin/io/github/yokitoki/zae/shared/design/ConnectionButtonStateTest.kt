@@ -1,6 +1,9 @@
 package io.github.yokitoki.zae.shared.design
 
 import io.github.yokitoki.zae.shared.design.components.ConnectButtonAnimation
+import io.github.yokitoki.zae.shared.design.components.OrbitAnimation
+import io.github.yokitoki.zae.shared.design.components.OrbitPhase
+import io.github.yokitoki.zae.shared.design.components.animation
 import io.github.yokitoki.zae.shared.design.components.ConnectButtonDescription
 import io.github.yokitoki.zae.shared.design.components.ConnectButtonVisualState
 import io.github.yokitoki.zae.shared.design.components.connectButtonAnimation
@@ -210,6 +213,46 @@ class AnimationBudgetTest {
     @Test
     fun ограниченныйБюджетСнимаетНепрерывныеЭффекты() {
         assertFalse(AnimationBudget(reducedMotion = true).continuousEffectsAllowed)
+    }
+
+    @Test
+    fun режимЭкономииОстанавливаетВращениеДугиОрбиты() {
+        assertEquals(
+            OrbitAnimation.STATIC,
+            OrbitPhase.CONNECTING.animation(reducedMotion = true),
+        )
+    }
+
+    @Test
+    fun режимЭкономииОстанавливаетСпутникОрбиты() {
+        assertEquals(
+            OrbitAnimation.STATIC,
+            OrbitPhase.CONNECTED.animation(reducedMotion = true),
+        )
+    }
+
+    @Test
+    fun обычныйБюджетВращаетДугуИДвигаетСпутник() {
+        assertEquals(
+            OrbitAnimation.SWEEP,
+            OrbitPhase.CONNECTING.animation(reducedMotion = false),
+        )
+        assertEquals(
+            OrbitAnimation.SATELLITE,
+            OrbitPhase.CONNECTED.animation(reducedMotion = false),
+        )
+    }
+
+    @Test
+    fun состояниеОшибкиОстаётсяНеподвижным() {
+        assertEquals(
+            OrbitAnimation.STATIC,
+            OrbitPhase.ERROR.animation(reducedMotion = false),
+        )
+        assertEquals(
+            OrbitAnimation.STATIC,
+            OrbitPhase.IDLE.animation(reducedMotion = false),
+        )
     }
 
     private fun animationBudgetForTest(): AnimationBudget = DefaultAnimationBudget

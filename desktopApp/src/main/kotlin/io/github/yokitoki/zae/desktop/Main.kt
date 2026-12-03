@@ -1,10 +1,13 @@
 package io.github.yokitoki.zae.desktop
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -19,6 +22,9 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.yokitoki.zae.desktop.tray.TrayLabels
 import io.github.yokitoki.zae.desktop.tray.ZaeTrayController
 import io.github.yokitoki.zae.desktop.ui.DesktopAppController
+import io.github.yokitoki.zae.desktop.ui.DesktopPairingDialog
+import io.github.yokitoki.zae.desktop.ui.DesktopSettingsScreen
+import io.github.yokitoki.zae.desktop.ui.DesktopTitleBar
 import io.github.yokitoki.zae.desktop.ui.DesktopShortcuts
 import io.github.yokitoki.zae.desktop.ui.DesktopZaeScreen
 import io.github.yokitoki.zae.desktop.ui.desktopCompactTokens
@@ -63,7 +69,12 @@ import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_error
  * - явный выход (меню в menu bar или кнопка в окне) сначала отключает
  *   туннели в безопасном порядке и только потом завершает процесс.
  */
-fun main() = application {
+fun main() {
+    // Прозрачный заголовок окна настраивается до создания окна AWT:
+    // иначе менеджер окон macOS уже успел применить обычный заголовок.
+    applyMacTransparentTitleBar()
+
+    application {
     val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     val root = remember {
         File(System.getProperty("user.home"), ".zae").also { it.mkdirs() }
@@ -163,49 +174,117 @@ fun main() = application {
         visible = windowVisible.value,
         title = "ZAE",
     ) {
+        // Прозрачный системный заголовок: содержимое окна продолжается под
+        // ним, а кнопки управления окном остаются на месте. Свойство
+        // дублируется в `rootPane`, иначе часть оконных менеджеров
+        // игнорирует его.
+        LaunchedEffect(window) {
+            window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
+            window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
+            window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH_PX, MIN_WINDOW_HEIGHT_PX)
+        }
+
+        var settingsVisible by remember { mutableStateOf(false) }
+
+        // Сопряжение открывается поверх основного экрана: перенос
+        // профилей не должен прерывать управление туннелями.
+        var pairingVisible by remember { mutableStateOf(false) }
+
         ZaeTheme(tokens = remember { desktopCompactTokens() }) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .desktopShortcuts(
-                        DesktopShortcuts(
-                            onToggleConnection = { controller.toggleConnection() },
-                            onDisconnectAll = { controller.disconnectAll() },
+            Column(modifier = Modifier.fillMaxSize()) {
+                DesktopTitleBar(
+                    onOpenSettings = { settingsVisible = true },
+                    onOpenPairing = { pairingVisible = true },
+                )
+
+                if (settingsVisible) {
+                    DesktopSettingsScreen(
+                        controller = controller,
+                        onBack = { settingsVisible = false },
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .desktopShortcuts(
+                                DesktopShortcuts(
+                                    onToggleConnection = { controller.toggleConnection() },
+                                    onDisconnectAll = { controller.disconnectAll() },
+                                    onHideWindow = {
+                                        saveWindowGeometry(windowState, windowStore, density)
+                                        windowVisible.value = false
+                                    },
+                                ),
+                            ),
+                    ) {
+                        DesktopZaeScreen(
+                            controller = controller,
                             onHideWindow = {
                                 saveWindowGeometry(windowState, windowStore, density)
                                 windowVisible.value = false
                             },
-                        ),
-                    ),
-            ) {
-                DesktopZaeScreen(
-                    controller = controller,
-                    onHideWindow = {
-                        saveWindowGeometry(windowState, windowStore, density)
-                        windowVisible.value = false
-                    },
-                    onQuit = {
-                        scope.launch {
-                            saveWindowGeometry(windowState, windowStore, density)
-                            controller.disconnectAllNow()
-                            SwingUtilities.invokeLater { exitApplication() }
-                        }
-                    },
-                )
+                            onQuit = {
+                                scope.launch {
+                                    saveWindowGeometry(windowState, windowStore, density)
+                                    controller.disconnectAllNow()
+                                    SwingUtilities.invokeLater { exitApplication() }
+                                }
+                            },
+                            onOpenPairing = { pairingVisible = true },
+                        )
+                    }
+                }
             }
         }
+
+        if (pairingVisible) {
+            DesktopPairingDialog(
+                controller = controller,
+                onClose = { pairingVisible = false },
+            )
+        }
     }
+    }
+}
+
+/**
+ * Включает прозрачный системный заголовок окна на macOS.
+ *
+ * Свойства читаются AWT при создании окна, поэтому их нужно задать
+ * до `application {}`. На других платформах они просто игнорируются.
+ */
+private fun applyMacTransparentTitleBar() {
+    if (!System.getProperty("os.name").orEmpty().startsWith("Mac")) {
+        return
+    }
+    System.setProperty("apple.awt.transparentTitleBar", "true")
+    System.setProperty("apple.awt.fullWindowContent", "true")
+    System.setProperty("apple.awt.windowTitleVisible", "false")
 }
 
 /**
  * Ширина окна по умолчанию, в пикселях.
  */
-private const val DEFAULT_WIDTH_PX = 1040
+private const val DEFAULT_WIDTH_PX = 408
 
 /**
  * Высота окна по умолчанию, в пикселях.
  */
-private const val DEFAULT_HEIGHT_PX = 700
+private const val DEFAULT_HEIGHT_PX = 672
+
+/**
+ * Минимальная ширина окна, в пикселях.
+ *
+ * Узкое окно — это осознанное решение: приложение работает в трее и
+ * показывается поверх других окон, поэтому оно не должно занимать
+ * полэкрана.
+ */
+private const val MIN_WINDOW_WIDTH_PX = 360
+
+/**
+ * Минимальная высота окна, в пикселях.
+ */
+private const val MIN_WINDOW_HEIGHT_PX = 480
 
 /**
  * Предельное время остановки туннелей при завершении процесса, в

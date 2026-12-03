@@ -36,6 +36,7 @@ class DatabaseMigrationTest {
         assertTrue(hasTable("profile_metadata"))
         assertTrue(hasColumn("profile_metadata", "ipv6_allowed"))
         assertTrue(hasTable("paired_devices"))
+        assertTrue(hasTable("app_settings"))
         assertEquals(ZaeDatabase.Schema.version, readUserVersion())
     }
 
@@ -94,6 +95,36 @@ class DatabaseMigrationTest {
 
         assertEquals(1, store.all().size)
         assertEquals("ZAE TV", store.find("device-1")?.displayName)
+    }
+
+    @Test
+    fun `база версии 5 мигрируется добавлением таблицы настроек`() {
+        // Версия 5: таблица настроек ещё не существует.
+        createOldSchema(version = 5L, withIpv6Column = true, withPairedDevices = true)
+
+        openZaeDatabase(file.path)
+
+        assertTrue(hasTable("app_settings"))
+        assertEquals(ZaeDatabase.Schema.version, readUserVersion())
+    }
+
+    @Test
+    fun `после миграции настройки сохраняются`() {
+        createOldSchema(version = 5L, withIpv6Column = true, withPairedDevices = true)
+
+        val database = openZaeDatabase(file.path)
+        val store = SqlDelightAppSettingsStore(database)
+
+        store.save(
+            io.github.yokitoki.zae.shared.settings.AppSettings(
+                killSwitch = false,
+                autoConnect = true,
+            ),
+        )
+
+        val loaded = store.load()
+        assertEquals(false, loaded.killSwitch)
+        assertEquals(true, loaded.autoConnect)
     }
 
     /**

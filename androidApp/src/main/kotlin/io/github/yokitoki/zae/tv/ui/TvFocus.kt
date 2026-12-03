@@ -48,6 +48,8 @@ import io.github.yokitoki.zae.shared.design.zaeTokens
  * @param focusRequester запросчик фокуса: через него экран может вернуть
  *   фокус на элемент (например, после отзыва разрешения VPN).
  * @param shape форма элемента.
+ * @param backgroundColor цвет заливки элемента; по умолчанию элемент
+ *   прозрачный, а в фокусе подсвечивается мягким акцентом.
  * @param content содержимое элемента; получает признак фокуса, чтобы
  *   содержимое могло подчеркнуть своё состояние.
  */
@@ -59,6 +61,7 @@ fun TvFocusable(
     onFocused: () -> Unit = {},
     focusRequester: FocusRequester? = null,
     shape: Shape = RoundedCornerShape(16.dp),
+    backgroundColor: Color? = null,
     content: @Composable (Boolean) -> Unit,
 ) {
     val tokens = zaeTokens()
@@ -113,10 +116,10 @@ fun TvFocusable(
             .heightIn(min = tokens.sizes.touchTargetSize)
             .clip(shape)
             .background(
-                if (focused) {
-                    tokens.colors.accentSoft.copy(alpha = 0.35f)
-                } else {
-                    Color.Transparent
+                when {
+                    backgroundColor != null -> backgroundColor
+                    focused -> tokens.colors.accentSoft.copy(alpha = 0.35f)
+                    else -> Color.Transparent
                 },
             )
             .border(

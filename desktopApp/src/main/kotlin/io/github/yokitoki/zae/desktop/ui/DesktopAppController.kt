@@ -7,6 +7,7 @@ import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.ProfileId
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.settings.AppSettings
 import io.github.yokitoki.zae.shared.ui.state.PairingScreenState
 import io.github.yokitoki.zae.shared.ui.state.ProfilesScreenState
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,9 @@ class DesktopAppController(
     /** Текст последней ошибки (в том числе об отказе второго full-tunnel). */
     val errorMessage: StateFlow<String?> = container.connectionHolder.errorMessage
 
+    /** Настройки приложения: kill switch и автоподключение. */
+    val settings: StateFlow<AppSettings> = container.settingsHolder.settings
+
     /** Состояние экрана сопряжения. */
     val pairingState: StateFlow<PairingScreenState> = container.pairingHolder.state
 
@@ -75,6 +79,24 @@ class DesktopAppController(
 
     /** Состояние выбора пользователя. */
     val uiState: StateFlow<DesktopUiState> = _uiState.asStateFlow()
+
+    /**
+     * Включает или выключает kill switch.
+     *
+     * @param enabled блокировать ли трафик при обрыве туннеля.
+     */
+    fun setKillSwitch(enabled: Boolean) {
+        container.settingsHolder.setKillSwitch(enabled)
+    }
+
+    /**
+     * Включает или выключает автоподключение.
+     *
+     * @param enabled подключаться ли при запуске.
+     */
+    fun setAutoConnect(enabled: Boolean) {
+        container.settingsHolder.setAutoConnect(enabled)
+    }
 
     /**
      * Выбирает профиль.
@@ -205,6 +227,22 @@ class DesktopAppController(
      * @param profileId идентификатор профиля.
      * @param allowed разрешить ли IPv6.
      */
+    /**
+     * Удаляет конфигурацию.
+     *
+     * Если по профилю идёт подключение, туннель сначала останавливается:
+     * удалённая конфигурация не должна оставаться в памяти ядра.
+     *
+     * @param profileId конфигурация, которую удаляют.
+     */
+    fun deleteProfile(profileId: ProfileId) {
+        val session = sessions.value.firstOrNull { it.profileId == profileId }
+        if (session != null) {
+            disconnect(session.id)
+        }
+        container.profilesHolder.deleteProfile(profileId)
+    }
+
     fun setIpv6Allowed(profileId: ProfileId, allowed: Boolean) {
         container.profilesHolder.setIpv6Allowed(profileId, allowed)
     }

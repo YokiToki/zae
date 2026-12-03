@@ -48,3 +48,16 @@ UPDATE paired_devices SET revoked_at = ? WHERE device_id = ?;
 
 deletePairedDevice:
 DELETE FROM paired_devices WHERE device_id = ?;
+
+-- Запросы к настройкам приложения.
+--
+-- Секретов здесь нет: хранятся только флаги поведения.
+
+selectSetting:
+SELECT value FROM app_settings WHERE key = ?;
+
+upsertSetting:
+INSERT OR REPLACE INTO app_settings(key, value) VALUES (?, ?);
+
+deleteSetting:
+DELETE FROM app_settings WHERE key = ?;

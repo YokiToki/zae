@@ -61,7 +61,7 @@
     <string name="unit_megabytes">MB</string>
     <string name="unit_gigabytes">GB</string>
 
-    <!-- Описание круглой кнопки для программ экранного доступа -->
+    <!-- Description of the connect button for screen readers -->
     <string name="connect_button_cd_idle">Connection button. Not connected. Press to connect.</string>
     <string name="connect_button_cd_connecting">Connection button. Connecting. Press to cancel.</string>
     <string name="connect_button_cd_authenticating">Connection button. Waiting for credentials.</string>
@@ -87,4 +87,44 @@
     <string name="pairing_select_device_hint">Select a device to pair with</string>
     <string name="pairing_remove_action">Remove</string>
     <string name="pairing_revoke_action">Revoke</string>
+    <!-- Home screen -->
+    <string name="home_vpn_disconnected">VPN disconnected</string>
+    <string name="home_vpn_connecting">Connecting…</string>
+    <string name="home_vpn_connected">VPN connected</string>
+    <string name="home_action_connect">Connect</string>
+    <string name="home_action_cancel">Cancel</string>
+    <string name="home_action_disconnect">Disconnect</string>
+    <string name="home_next_profile">Next profile: %1$s</string>
+    <string name="home_connection_time">Connection time</string>
+    <string name="home_speed_download">↓ %1$s Mbit/s</string>
+    <string name="home_speed_upload">↑ %1$s Mbit/s</string>
+
+    <!-- Application screens -->
+    <string name="screen_configs_title">Configurations</string>
+    <string name="screen_pairing_title">Pairing devices</string>
+    <string name="screen_settings_title">Settings</string>
+    <string name="screen_back_action">Back</string>
+    <string name="screen_default_profile">Default</string>
+    <string name="screen_version">ZAE %1$s</string>
+
+    <!-- Settings -->
+    <string name="setting_kill_switch">Kill switch</string>
+    <string name="setting_kill_switch_help">Block network traffic when the tunnel drops</string>
+    <string name="setting_autostart">Auto-connect</string>
+    <string name="setting_autostart_help">Connect the VPN when the TV starts</string>
+    <string name="setting_state_on">On</string>
+    <string name="setting_state_off">Off</string>
+
+    <!-- Deletion confirmation -->
+    <string name="delete_confirm_title">Delete the configuration?</string>
+    <string name="delete_confirm_text">The configuration “%1$s” will be deleted.</string>
+    <string name="delete_confirm_text_active">The configuration “%1$s” will be deleted and the active connection stopped.</string>
+    <string name="delete_confirm_action">Delete</string>
+    <string name="dialog_cancel_action">Cancel</string>
+
+    <!-- Connection limits -->
+    <string name="error_max_connections">Two connections are available at the same time.</string>
+    <string name="setting_autostart_help_macos">Start the app when you sign in to macOS</string>
+    <string name="pairing_revoke_confirm_title">Revoke access?</string>
+    <string name="pairing_revoke_confirm_text">Revoke access to profile transfer for %1$s?</string>
 </resources>

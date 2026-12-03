@@ -87,4 +87,45 @@
     <string name="pairing_select_device_hint">Выберите устройство для сопряжения</string>
     <string name="pairing_remove_action">Убрать</string>
     <string name="pairing_revoke_action">Отозвать</string>
+
+    <!-- Главный экран -->
+    <string name="home_vpn_disconnected">VPN отключён</string>
+    <string name="home_vpn_connecting">Подключение…</string>
+    <string name="home_vpn_connected">VPN подключён</string>
+    <string name="home_action_connect">Подключить</string>
+    <string name="home_action_cancel">Отменить</string>
+    <string name="home_action_disconnect">Отключить</string>
+    <string name="home_next_profile">Следующий профиль: %1$s</string>
+    <string name="home_connection_time">Время подключения</string>
+    <string name="home_speed_download">↓ %1$s Мбит/с</string>
+    <string name="home_speed_upload">↑ %1$s Мбит/с</string>
+
+    <!-- Экраны приложения -->
+    <string name="screen_configs_title">Конфигурации</string>
+    <string name="screen_pairing_title">Сопряжение</string>
+    <string name="screen_settings_title">Настройки</string>
+    <string name="screen_back_action">Назад</string>
+    <string name="screen_default_profile">По умолчанию</string>
+    <string name="screen_version">ZAE %1$s</string>
+
+    <!-- Настройки -->
+    <string name="setting_kill_switch">Kill switch</string>
+    <string name="setting_kill_switch_help">Блокировать сетевой трафик при обрыве туннеля</string>
+    <string name="setting_autostart">Автоподключение</string>
+    <string name="setting_autostart_help">Включать VPN при запуске телевизора</string>
+    <string name="setting_state_on">Вкл.</string>
+    <string name="setting_state_off">Выкл.</string>
+
+    <!-- Подтверждение удаления -->
+    <string name="delete_confirm_title">Удалить конфигурацию?</string>
+    <string name="delete_confirm_text">Конфигурация «%1$s» будет удалена.</string>
+    <string name="delete_confirm_text_active">Конфигурация «%1$s» будет удалена, а активное подключение остановлено.</string>
+    <string name="delete_confirm_action">Удалить</string>
+    <string name="dialog_cancel_action">Отмена</string>
+
+    <!-- Ограничения подключений -->
+    <string name="error_max_connections">Одновременно доступны два подключения.</string>
+    <string name="setting_autostart_help_macos">Запускать приложение при входе в macOS</string>
+    <string name="pairing_revoke_confirm_title">Отозвать доступ?</string>
+    <string name="pairing_revoke_confirm_text">Отозвать доступ к передаче профилей для %1$s?</string>
 </resources>

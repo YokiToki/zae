@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ZAE</string>
+    <string name="vpn_notification_channel">VPN connection</string>
+    <string name="vpn_notification_title">VPN connected</string>
+    <string name="vpn_notification_text">Traffic is protected</string>
+    <string name="vpn_notification_connecting">Connecting…</string>
+    <string name="vpn_notification_reconnecting">Reconnecting…</string>
+    <string name="vpn_notification_failed">Connection was not established</string>
+    <string name="vpn_notification_revoked">VPN permission was revoked</string>
+    <string name="vpn_notification_blocked">Traffic is blocked: no connection</string>
+
+    <!-- Android TV screen: navigation and hints. -->
+    <string name="tv_hint_dpad">Arrows move, OK selects</string>
+    <string name="tv_hint_back_root">Back — exit the app</string>
+    <string name="tv_hint_back_nested">Back — return to the profile list</string>
+    <string name="tv_action_back">Back</string>
+    <string name="tv_profiles_title">Profiles</string>
+    <string name="tv_profiles_empty">No profiles yet</string>
+    <string name="tv_profiles_empty_hint">Import an .ovpn file to connect</string>
+
+    <!-- Tunnel states on the TV. -->
+    <string name="tv_state_idle">Not connected</string>
+    <string name="tv_state_connecting">Connecting…</string>
+    <string name="tv_state_authenticating">Waiting for credentials</string>
+    <string name="tv_state_connected">Connected</string>
+    <string name="tv_state_disconnecting">Disconnecting…</string>
+    <string name="tv_state_error">Error</string>
+
+    <!-- Connection actions. -->
+    <string name="tv_connect">Connect</string>
+    <string name="tv_disconnect">Disconnect</string>
+    <string name="tv_type_full">Full tunnel</string>
+    <string name="tv_type_split">Split tunnel</string>
+
+    <!-- Profile details and diagnostics. -->
+    <string name="tv_profile_unknown">Profile not found</string>
+    <string name="tv_label_type">Tunnel type:</string>
+    <string name="tv_label_server">Server:</string>
+    <string name="tv_value_unknown">no data</string>
+    <string name="tv_diag_title">Tunnel diagnostics</string>
+    <string name="tv_diag_interface">Interface:</string>
+    <string name="tv_diag_mtu">MTU:</string>
+    <string name="tv_diag_dns">DNS:</string>
+    <string name="tv_diag_routes">Routes:</string>
+
+    <!-- On-screen keyboard on the TV. -->
+    <string name="tv_keyboard_hint">Enter your details with the on-screen keyboard: pick a field and open the keyboard</string>
+    <string name="tv_show_keyboard">Show keyboard</string>
+    <string name="tv_auth_username">Username</string>
+    <string name="tv_auth_password">Password</string>
+    <string name="tv_auth_submit">Confirm</string>
+    <string name="tv_auth_cancel">Cancel</string>
+    <string name="tv_auth_code">Code</string>
+    <string name="tv_auth_code_confirm">Enter the code</string>
+
+    <!-- Platform layer errors. -->
+    <string name="tv_error_vpn_revoked">VPN permission was revoked</string>
+    <string name="tv_error_vpn_consent_required">VPN permission was not granted</string>
+    <string name="tv_error_single_tunnel">A system tunnel is already running: a second VPN tunnel cannot be started</string>
+</resources>
