@@ -22,6 +22,7 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.yokitoki.zae.desktop.tray.TrayLabels
 import io.github.yokitoki.zae.desktop.tray.ZaeTrayController
 import io.github.yokitoki.zae.desktop.ui.DesktopAppController
+import io.github.yokitoki.zae.desktop.ui.DesktopFilePicker
 import io.github.yokitoki.zae.desktop.ui.DesktopPairingDialog
 import io.github.yokitoki.zae.desktop.ui.DesktopSettingsScreen
 import io.github.yokitoki.zae.desktop.ui.DesktopTitleBar
@@ -29,6 +30,9 @@ import io.github.yokitoki.zae.desktop.ui.DesktopShortcuts
 import io.github.yokitoki.zae.desktop.ui.DesktopZaeScreen
 import io.github.yokitoki.zae.desktop.ui.desktopCompactTokens
 import io.github.yokitoki.zae.desktop.ui.desktopShortcuts
+import io.github.yokitoki.zae.shared.resources.Res
+import io.github.yokitoki.zae.shared.resources.import_profile_hint
+import org.jetbrains.compose.resources.getString
 import io.github.yokitoki.zae.shared.app.ZaeAppContainer
 import io.github.yokitoki.zae.shared.db.openZaeDatabase
 import io.github.yokitoki.zae.shared.design.ZaeTheme
@@ -190,6 +194,20 @@ fun main() {
         // профилей не должен прерывать управление туннелями.
         var pairingVisible by remember { mutableStateOf(false) }
 
+        // Импорт профиля с диска: диалог выбора файла открывается вне
+        // UI-потока, а сам файл читается в контроллере.
+        val openImportDialog = {
+            scope.launch {
+                val file = DesktopFilePicker.chooseProfileFile(
+                    parent = window,
+                    title = importDialogTitle(),
+                )
+                if (file != null) {
+                    controller.importProfileFromDisk(file)
+                }
+            }
+        }
+
         ZaeTheme(tokens = remember { desktopCompactTokens() }) {
             Column(modifier = Modifier.fillMaxSize()) {
                 DesktopTitleBar(
@@ -214,6 +232,7 @@ fun main() {
                                         saveWindowGeometry(windowState, windowStore, density)
                                         windowVisible.value = false
                                     },
+                                    onImportProfile = { openImportDialog() },
                                 ),
                             ),
                     ) {
@@ -231,6 +250,8 @@ fun main() {
                                 }
                             },
                             onOpenPairing = { pairingVisible = true },
+                            onOpenImport = { openImportDialog() },
+                            onImportFile = { file -> controller.importProfileFromDisk(file) },
                         )
                     }
                 }
@@ -246,6 +267,13 @@ fun main() {
     }
     }
 }
+
+/**
+ * Заголовок диалога выбора файла конфигурации.
+ *
+ * @return текст заголовка.
+ */
+private suspend fun importDialogTitle(): String = getString(Res.string.import_profile_hint)
 
 /**
  * Включает прозрачный системный заголовок окна на macOS.

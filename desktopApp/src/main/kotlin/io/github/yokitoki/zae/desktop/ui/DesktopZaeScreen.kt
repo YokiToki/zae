@@ -32,6 +32,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.DragData
+import androidx.compose.ui.draganddrop.dragData
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.components.ConnectButton
 import io.github.yokitoki.zae.shared.design.components.ConnectionRow
@@ -48,11 +53,19 @@ import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.domain.TunnelType
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.ovpn.OvpnFileReadFailure
 import io.github.yokitoki.zae.shared.resources.Res
 import io.github.yokitoki.zae.shared.resources.delete_confirm_action
 import io.github.yokitoki.zae.shared.resources.delete_confirm_text
 import io.github.yokitoki.zae.shared.resources.delete_confirm_text_active
 import io.github.yokitoki.zae.shared.resources.delete_confirm_title
+import io.github.yokitoki.zae.shared.resources.import_file_not_a_file
+import io.github.yokitoki.zae.shared.resources.import_file_not_found
+import io.github.yokitoki.zae.shared.resources.import_file_too_large
+import io.github.yokitoki.zae.shared.resources.import_file_unreadable
+import io.github.yokitoki.zae.shared.resources.import_file_wrong_extension
+import io.github.yokitoki.zae.shared.resources.import_profile_action
+import io.github.yokitoki.zae.shared.resources.import_profile_hint
 import io.github.yokitoki.zae.shared.resources.pairing_open_action
 import io.github.yokitoki.zae.shared.resources.pairing_title
 import org.jetbrains.compose.resources.stringResource
@@ -70,6 +83,9 @@ import org.jetbrains.compose.resources.stringResource
  * @param controller контроллер настольного интерфейса.
  * @param onHideWindow действие «скрыть окно».
  * @param onQuit действие «выйти».
+ * @param onOpenImport действие открытия диалога выбора файла.
+ * @param onImportFile действие импорта выбранного файла: вызывается с
+ *   путём к файлу, перетащенному в окно.
  */
 @Composable
 fun DesktopZaeScreen(
@@ -77,6 +93,8 @@ fun DesktopZaeScreen(
     onHideWindow: () -> Unit,
     onQuit: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenImport: () -> Unit,
+    onImportFile: (java.io.File) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -85,6 +103,8 @@ fun DesktopZaeScreen(
     val profilesState by controller.profilesState.collectAsState()
     val uiState by controller.uiState.collectAsState()
     val errorMessage by controller.errorMessage.collectAsState()
+
+    val importError by controller.importError.collectAsState()
 
     val activeSession = controller.activeSession(sessions, uiState)
 
@@ -100,13 +120,27 @@ fun DesktopZaeScreen(
         controller.syncSelection(sessions)
     }
 
+    // Перетащенный файл импортируется без диалога: это самый быстрый
+    // путь для пользователя, у которого конфигурация уже лежит на диске.
+    val dropTarget = Modifier.dragAndDropTarget(
+        shouldStartDragAndDrop = { event -> event.dropsProfileFile() },
+        target = object : DragAndDropTarget {
+            override fun onDrop(event: DragAndDropEvent): Boolean {
+                val file = event.firstDroppedFile() ?: return false
+                onImportFile(file)
+                return true
+            }
+        },
+    )
+
     // Узкая колонка: окно на macOS узкое, поэтому разделы идут друг под
     // другом. Экран «Туннели» сохраняется — он нужен для диагностики.
     Column(
         modifier = modifier
             .fillMaxSize()
             .background(tokens.colors.background)
-            .padding(tokens.spacing.medium),
+            .padding(tokens.spacing.medium)
+            .then(dropTarget),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
     ) {
         DesktopToolbar(
@@ -115,6 +149,7 @@ fun DesktopZaeScreen(
             onDisconnectAll = controller::disconnectAll,
             onRefresh = controller::refreshProfiles,
             onOpenPairing = onOpenPairing,
+            onOpenImport = onOpenImport,
             onHideWindow = onHideWindow,
             onQuit = onQuit,
         )
@@ -151,6 +186,22 @@ fun DesktopZaeScreen(
             )
         }
 
+        importError?.let { reason ->
+            Text(
+                text = stringResource(reason.messageResource()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.danger,
+            )
+        }
+
+        profilesState.errorMessage?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = tokens.colors.danger,
+            )
+        }
+
         errorMessage?.let { message ->
             Text(
                 text = message,
@@ -184,15 +235,60 @@ fun DesktopZaeScreen(
 }
 
 /**
+ * Признак того, что перетаскивают файл конфигурации.
+ *
+ * Интерес к перетаскиванию заявляется только для файлов: посторонний
+ * объект окно принимать не должно.
+ *
+ * @return `true`, если перетаскивают файл конфигурации.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun DragAndDropEvent.dropsProfileFile(): Boolean {
+    val data = dragData()
+    return data is DragData.FilesList
+}
+
+/**
+ * Первый перетащенный файл конфигурации.
+ *
+ * Перетаскивание может принести и посторонний объект — например, текст
+ * или картинку: такой объект игнорируется, а не считается файлом.
+ *
+ * @return файл конфигурации либо `null`, если перетащено нечто другое.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private fun DragAndDropEvent.firstDroppedFile(): java.io.File? {
+    val data = dragData()
+    if (data !is DragData.FilesList) {
+        return null
+    }
+    return DesktopDroppedProfile.firstFile(data.readFiles())
+}
+
+/**
+ * Текст причины отказа импорта с диска.
+ *
+ * @return ресурс с пояснением, почему файл не импортирован.
+ */
+private fun OvpnFileReadFailure.messageResource() = when (this) {
+    OvpnFileReadFailure.NOT_FOUND -> Res.string.import_file_not_found
+    OvpnFileReadFailure.NOT_A_FILE -> Res.string.import_file_not_a_file
+    OvpnFileReadFailure.NOT_A_PROFILE_EXTENSION -> Res.string.import_file_wrong_extension
+    OvpnFileReadFailure.TOO_LARGE -> Res.string.import_file_too_large
+    OvpnFileReadFailure.UNREADABLE -> Res.string.import_file_unreadable
+}
+
+/**
  * Панель основных действий.
  */
 @Composable
-private fun DesktopToolbar(
+internal fun DesktopToolbar(
     hasTunnel: Boolean,
     onToggleConnection: () -> Unit,
     onDisconnectAll: () -> Unit,
     onRefresh: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenImport: () -> Unit,
     onHideWindow: () -> Unit,
     onQuit: () -> Unit,
 ) {
@@ -225,6 +321,12 @@ private fun DesktopToolbar(
             text = DesktopStrings.disconnectAll(),
             tooltip = DesktopStrings.tooltipDisconnectAll(),
             onClick = onDisconnectAll,
+        )
+
+        TooltipButton(
+            text = stringResource(Res.string.import_profile_action),
+            tooltip = stringResource(Res.string.import_profile_hint),
+            onClick = onOpenImport,
         )
 
         TooltipButton(

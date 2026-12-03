@@ -12,6 +12,23 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 
 /**
+ * Действие, вызываемое сочетанием клавиш.
+ */
+enum class DesktopShortcutAction {
+    /** Подключить или отключить туннель. */
+    TOGGLE_CONNECTION,
+
+    /** Отключить все туннели. */
+    DISCONNECT_ALL,
+
+    /** Скрыть окно. */
+    HIDE_WINDOW,
+
+    /** Открыть диалог импорта профиля с диска. */
+    IMPORT_PROFILE,
+}
+
+/**
  * Обработчики сочетаний клавиш macOS.
  *
  * Сочетания работают и с Cmd, и с Ctrl: на macOS это Cmd, на других
@@ -25,7 +42,56 @@ data class DesktopShortcuts(
     val onDisconnectAll: () -> Unit,
     /** Cmd/Ctrl+W — скрыть окно, оставив приложение в menu bar. */
     val onHideWindow: () -> Unit,
+    /** Cmd/Ctrl+O — открыть диалог импорта профиля с диска. */
+    val onImportProfile: () -> Unit,
 )
+
+/**
+ * Определяет действие по событию клавиши.
+ *
+ * Проверка вынесена отдельно от модификатора: правило сочетания должно
+ * проверяться обычным модульным тестом, без окна.
+ *
+ * @param event событие клавиши.
+ * @return действие или `null`, если сочетание не задано.
+ */
+fun desktopShortcutAction(event: KeyEvent): DesktopShortcutAction? =
+    desktopShortcutAction(
+        key = event.key,
+        isShiftPressed = event.isShiftPressed,
+        isCommandPressed = event.isMetaPressed || event.isCtrlPressed,
+        isKeyDown = event.type == KeyEventType.KeyDown,
+    )
+
+/**
+ * Определяет действие по нажатой клавише и модификаторам.
+ *
+ * @param key нажатая клавиша.
+ * @param isShiftPressed нажат ли Shift.
+ * @param isCommandPressed нажат ли Cmd или Ctrl.
+ * @param isKeyDown нажатие или отпускание.
+ * @return действие или `null`, если сочетание не задано.
+ */
+fun desktopShortcutAction(
+    key: Key,
+    isShiftPressed: Boolean,
+    isCommandPressed: Boolean,
+    isKeyDown: Boolean,
+): DesktopShortcutAction? {
+    if (!isKeyDown) {
+        return null
+    }
+    if (!isCommandPressed) {
+        return null
+    }
+    return when {
+        isShiftPressed && key == Key.C -> DesktopShortcutAction.TOGGLE_CONNECTION
+        isShiftPressed && key == Key.D -> DesktopShortcutAction.DISCONNECT_ALL
+        key == Key.W -> DesktopShortcutAction.HIDE_WINDOW
+        key == Key.O -> DesktopShortcutAction.IMPORT_PROFILE
+        else -> null
+    }
+}
 
 /**
  * Навешивает сочетания клавиш на корневой элемент окна.
@@ -39,29 +105,27 @@ data class DesktopShortcuts(
  */
 fun Modifier.desktopShortcuts(shortcuts: DesktopShortcuts): Modifier =
     onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) {
-            return@onPreviewKeyEvent false
-        }
-        val command = event.isMetaPressed || event.isCtrlPressed
-        if (!command) {
-            return@onPreviewKeyEvent false
-        }
-        when {
-            event.isShiftPressed && event.key == Key.C -> {
+        when (desktopShortcutAction(event)) {
+            DesktopShortcutAction.TOGGLE_CONNECTION -> {
                 shortcuts.onToggleConnection()
                 true
             }
 
-            event.isShiftPressed && event.key == Key.D -> {
+            DesktopShortcutAction.DISCONNECT_ALL -> {
                 shortcuts.onDisconnectAll()
                 true
             }
 
-            event.key == Key.W -> {
+            DesktopShortcutAction.HIDE_WINDOW -> {
                 shortcuts.onHideWindow()
                 true
             }
 
-            else -> false
+            DesktopShortcutAction.IMPORT_PROFILE -> {
+                shortcuts.onImportProfile()
+                true
+            }
+
+            null -> false
         }
     }

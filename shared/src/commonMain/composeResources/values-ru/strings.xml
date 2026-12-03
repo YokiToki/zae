@@ -128,4 +128,14 @@
     <string name="setting_autostart_help_macos">Запускать приложение при входе в macOS</string>
     <string name="pairing_revoke_confirm_title">Отозвать доступ?</string>
     <string name="pairing_revoke_confirm_text">Отозвать доступ к передаче профилей для %1$s?</string>
+    <!-- Импорт профиля с диска -->
+    <string name="import_profile_action">Импортировать профиль</string>
+    <string name="import_profile_hint">Выберите файл .ovpn</string>
+    <string name="import_profile_drop_hint">Перетащите файл .ovpn, чтобы импортировать его</string>
+    <string name="import_profile_failed">Не удалось импортировать профиль</string>
+    <string name="import_file_not_found">Файл не найден</string>
+    <string name="import_file_not_a_file">Это папка, а не файл конфигурации</string>
+    <string name="import_file_wrong_extension">Импортировать можно только файлы .ovpn</string>
+    <string name="import_file_too_large">Файл конфигурации слишком большой</string>
+    <string name="import_file_unreadable">Не удалось прочитать файл</string>
 </resources>

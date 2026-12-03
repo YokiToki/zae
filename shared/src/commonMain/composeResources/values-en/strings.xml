@@ -128,4 +128,14 @@
     <string name="setting_autostart_help_macos">Start the app when you sign in to macOS</string>
     <string name="pairing_revoke_confirm_title">Revoke access?</string>
     <string name="pairing_revoke_confirm_text">Revoke access to profile transfer for %1$s?</string>
+    <!-- Profile import from disk -->
+    <string name="import_profile_action">Import profile</string>
+    <string name="import_profile_hint">Choose an .ovpn file</string>
+    <string name="import_profile_drop_hint">Drop an .ovpn file to import it</string>
+    <string name="import_profile_failed">The profile could not be imported</string>
+    <string name="import_file_not_found">The file was not found</string>
+    <string name="import_file_not_a_file">This is a folder, not a configuration file</string>
+    <string name="import_file_wrong_extension">Only .ovpn files can be imported</string>
+    <string name="import_file_too_large">The configuration file is too large</string>
+    <string name="import_file_unreadable">The file could not be read</string>
 </resources>

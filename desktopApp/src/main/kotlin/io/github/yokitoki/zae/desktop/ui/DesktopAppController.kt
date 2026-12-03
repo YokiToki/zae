@@ -7,6 +7,7 @@ import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.domain.ProfileId
 import io.github.yokitoki.zae.shared.engine.SessionId
 import io.github.yokitoki.zae.shared.engine.TunnelSession
+import io.github.yokitoki.zae.shared.ovpn.OvpnFileReadFailure
 import io.github.yokitoki.zae.shared.settings.AppSettings
 import io.github.yokitoki.zae.shared.ui.state.PairingScreenState
 import io.github.yokitoki.zae.shared.ui.state.ProfilesScreenState
@@ -227,6 +228,49 @@ class DesktopAppController(
      * @param profileId идентификатор профиля.
      * @param allowed разрешить ли IPv6.
      */
+    /**
+     * Импортирует конфигурацию с диска.
+     *
+     * Файл читается вне UI-потока, а содержимое передаётся общему
+     * конвейеру импорта: правила допустимости проверяет он, а не
+     * настольный код.
+     *
+     * @param file файл конфигурации.
+     */
+    fun importProfileFromDisk(file: java.io.File?) {
+        scope.launch {
+            when (val prepared = DesktopProfileImporter.prepare(file)) {
+                is DesktopImportResult.Ready ->
+                    container.profilesHolder.importProfile(prepared.suggestedName, prepared.content)
+
+                is DesktopImportResult.Rejected ->
+                    _importError.value = prepared.reason
+
+                // Файл не выбран: пользователь закрыл диалог, состояние
+                // профилей не меняется.
+                null -> Unit
+            }
+        }
+    }
+
+    /**
+     * Текст последней ошибки импорта с диска.
+     *
+     * Отдельно от ошибок подключения: отказ импорта не связан с туннелем,
+     * и показывать его нужно рядом с действием импорта.
+     */
+    private val _importError = MutableStateFlow<OvpnFileReadFailure?>(null)
+
+    /** Причина последнего отказа импорта с диска. */
+    val importError: StateFlow<OvpnFileReadFailure?> = _importError.asStateFlow()
+
+    /**
+     * Сбрасывает сообщение об отказе импорта.
+     */
+    fun clearImportError() {
+        _importError.value = null
+    }
+
     /**
      * Удаляет конфигурацию.
      *
