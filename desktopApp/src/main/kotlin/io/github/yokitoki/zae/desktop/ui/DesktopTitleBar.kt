@@ -52,12 +52,44 @@ fun WindowScope.DesktopTitleBar(
     onOpenPairing: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = zaeTokens()
     val fullscreen by rememberFullscreenState()
 
     // В полноэкранном режиме системные кнопки уезжают в верхнюю панель
     // macOS, и запас под них больше не нужен.
     val leadingGap = if (fullscreen) 0.dp else TRAFFIC_LIGHTS_GAP
+
+    DesktopTitleBarContent(
+        onOpenSettings = onOpenSettings,
+        onOpenPairing = onOpenPairing,
+        leadingGap = leadingGap,
+        modifier = modifier,
+        dragHandle = { handleModifier ->
+            WindowDraggableArea(modifier = handleModifier.height(TITLE_BAR_HEIGHT))
+        },
+    )
+}
+
+/**
+ * Содержимое заголовка окна.
+ *
+ * Вынесено отдельно от окна: перетаскивание окна доступно только внутри
+ * `Window`, а проверять само содержимое заголовка нужно и без окна.
+ *
+ * @param onOpenSettings действие кнопки настроек.
+ * @param onOpenPairing действие кнопки сопряжения.
+ * @param leadingGap запас слева под системные кнопки окна.
+ * @param modifier модификатор макета.
+ * @param dragHandle область, перетаскивающая окно.
+ */
+@Composable
+fun DesktopTitleBarContent(
+    onOpenSettings: () -> Unit,
+    onOpenPairing: () -> Unit,
+    leadingGap: Dp,
+    modifier: Modifier = Modifier,
+    dragHandle: @Composable (Modifier) -> Unit,
+) {
+    val tokens = zaeTokens()
 
     Row(
         modifier = modifier
@@ -70,7 +102,7 @@ fun WindowScope.DesktopTitleBar(
         Spacer(modifier = Modifier.width(leadingGap))
 
         // Пустая область заголовка перетаскивает окно.
-        WindowDragHandle(modifier = Modifier.weight(1f))
+        dragHandle(Modifier.weight(1f))
 
         ZaeBanner(
             modifier = Modifier.size(width = 96.dp, height = 54.dp),
@@ -78,7 +110,7 @@ fun WindowScope.DesktopTitleBar(
             accent = tokens.colors.primary,
         )
 
-        WindowDragHandle(modifier = Modifier.weight(1f))
+        dragHandle(Modifier.weight(1f))
 
         DesktopTitleBarButton(
             label = stringResource(Res.string.screen_pairing_title),
@@ -90,16 +122,6 @@ fun WindowScope.DesktopTitleBar(
             onClick = onOpenSettings,
         )
     }
-}
-
-/**
- * Пустая область, перетаскивающая окно.
- *
- * @param modifier модификатор макета.
- */
-@Composable
-private fun WindowScope.WindowDragHandle(modifier: Modifier = Modifier) {
-    WindowDraggableArea(modifier = modifier.height(TITLE_BAR_HEIGHT))
 }
 
 /**
