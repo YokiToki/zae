@@ -24,7 +24,6 @@ import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.Profile
 import io.github.yokitoki.zae.shared.resources.Res
 import io.github.yokitoki.zae.shared.resources.screen_configs_title
-import io.github.yokitoki.zae.shared.resources.screen_configs_title
 import io.github.yokitoki.zae.shared.resources.screen_default_profile
 import org.jetbrains.compose.resources.stringResource as sharedStringResource
 

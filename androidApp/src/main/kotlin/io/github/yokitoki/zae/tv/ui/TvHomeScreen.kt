@@ -36,8 +36,6 @@ import io.github.yokitoki.zae.shared.domain.TunnelState
 import io.github.yokitoki.zae.shared.resources.Res
 import io.github.yokitoki.zae.shared.resources.home_action_connect
 import io.github.yokitoki.zae.shared.resources.home_action_disconnect
-import io.github.yokitoki.zae.shared.resources.home_action_connect
-import io.github.yokitoki.zae.shared.resources.home_action_disconnect
 import io.github.yokitoki.zae.shared.resources.home_next_profile
 import io.github.yokitoki.zae.shared.resources.home_vpn_connecting
 import io.github.yokitoki.zae.shared.resources.home_vpn_connected
@@ -57,6 +55,8 @@ import org.jetbrains.compose.resources.stringResource as sharedStringResource
  * @param container сборка общего кода приложения.
  * @param controller действия подключения.
  * @param onConnect вызывается при нажатии на кнопку подключения.
+ * @param onOpenDetails вызывается при выборе имени профиля: открывается
+ *   вложенный экран со сведениями о профиле и диагностикой туннеля.
  * @param modifier модификатор макета.
  */
 @Composable
@@ -64,6 +64,7 @@ fun TvHomeScreen(
     container: ZaeAppContainer,
     controller: TvConnectionController,
     onConnect: (io.github.yokitoki.zae.shared.domain.Profile) -> Unit,
+    onOpenDetails: (io.github.yokitoki.zae.shared.domain.Profile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -156,11 +157,23 @@ fun TvHomeScreen(
                         verticalAlignment = Alignment.Bottom,
                     ) {
                         if (selectedProfile != null) {
-                            Text(
-                                text = selectedProfile.name,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = tokens.colors.muted,
-                            )
+                            // Имя профиля — точка входа в сведения о профиле и
+                            // диагностику туннеля: на телевизоре отдельного
+                            // списка деталей нет.
+                            TvFocusable(
+                                onActivate = { onOpenDetails(selectedProfile) },
+                                shape = RoundedCornerShape(tokens.radii.small),
+                            ) { focused ->
+                                Text(
+                                    text = selectedProfile.name,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = if (focused) {
+                                        tokens.colors.primary
+                                    } else {
+                                        tokens.colors.muted
+                                    },
+                                )
+                            }
                         }
 
                         if (tunnelState == TunnelState.CONNECTED) {

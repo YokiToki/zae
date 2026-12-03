@@ -116,6 +116,9 @@ fun TvApp(
                         requestConnect(profile)
                     }
                 },
+                onOpenDetails = { profile ->
+                    navigation.push(TvDestination.ProfileDetails(profile.id))
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = tokensPadding()),
