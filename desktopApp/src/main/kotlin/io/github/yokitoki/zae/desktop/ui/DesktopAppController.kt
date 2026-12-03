@@ -76,6 +76,9 @@ class DesktopAppController(
         displayName = desktopDeviceDisplayName(),
     )
 
+    /** Импорт профиля с диска. */
+    private val importController = DesktopImportController(scope = scope)
+
     private val _uiState = MutableStateFlow(DesktopUiState())
 
     /** Состояние выбора пользователя. */
@@ -238,18 +241,8 @@ class DesktopAppController(
      * @param file файл конфигурации.
      */
     fun importProfileFromDisk(file: java.io.File?) {
-        scope.launch {
-            when (val prepared = DesktopProfileImporter.prepare(file)) {
-                is DesktopImportResult.Ready ->
-                    container.profilesHolder.importProfile(prepared.suggestedName, prepared.content)
-
-                is DesktopImportResult.Rejected ->
-                    _importError.value = prepared.reason
-
-                // Файл не выбран: пользователь закрыл диалог, состояние
-                // профилей не меняется.
-                null -> Unit
-            }
+        importController.import(file) { suggestedName, content ->
+            container.profilesHolder.importProfile(suggestedName, content)
         }
     }
 
@@ -259,16 +252,13 @@ class DesktopAppController(
      * Отдельно от ошибок подключения: отказ импорта не связан с туннелем,
      * и показывать его нужно рядом с действием импорта.
      */
-    private val _importError = MutableStateFlow<OvpnFileReadFailure?>(null)
-
-    /** Причина последнего отказа импорта с диска. */
-    val importError: StateFlow<OvpnFileReadFailure?> = _importError.asStateFlow()
+    val importError: StateFlow<OvpnFileReadFailure?> = importController.error
 
     /**
      * Сбрасывает сообщение об отказе импорта.
      */
     fun clearImportError() {
-        _importError.value = null
+        importController.clearError()
     }
 
     /**
