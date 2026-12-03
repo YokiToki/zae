@@ -73,7 +73,7 @@ fun Ipv6Toggle(
             Text(
                 text = hint,
                 style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         }
 

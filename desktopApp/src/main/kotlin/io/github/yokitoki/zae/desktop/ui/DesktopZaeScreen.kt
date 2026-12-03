@@ -153,7 +153,7 @@ fun DesktopZaeScreen(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
     }
@@ -302,7 +302,7 @@ private fun ProfileRow(
             .background(tokens.colors.surface, shape)
             .border(
                 width = if (selected) 2.dp else 1.dp,
-                color = if (selected) tokens.colors.primary else tokens.colors.outline,
+                color = if (selected) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             )
             .clickable(onClick = onSelect)
@@ -322,7 +322,7 @@ private fun ProfileRow(
             Text(
                 text = profile.metadata.remotes.firstOrNull()?.let { "${it.host}:${it.port}" } ?: "—",
                 style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
                 maxLines = 1,
             )
         }
@@ -399,7 +399,7 @@ private fun TunnelRow(
             .background(tokens.colors.surface, shape)
             .border(
                 width = if (active) 2.dp else 1.dp,
-                color = if (active) tokens.colors.primary else tokens.colors.outline,
+                color = if (active) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             )
             .clickable(onClick = onSelect)
@@ -431,7 +431,7 @@ private fun TunnelRow(
             Text(
                 text = DesktopStrings.stateLabel(session.state) + " · " + trafficLabel(session, units),
                 style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
                 maxLines = 1,
             )
         }
@@ -508,7 +508,7 @@ private fun DetailLine(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
         Text(
             text = value,
@@ -527,7 +527,7 @@ private fun SectionTitle(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.labelLarge,
-        color = tokens.colors.onSurfaceVariant,
+        color = tokens.colors.muted,
     )
 }
 
@@ -540,7 +540,7 @@ private fun EmptyHint(text: String) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodyMedium,
-        color = tokens.colors.onSurfaceVariant,
+        color = tokens.colors.muted,
     )
 }
 
@@ -557,9 +557,9 @@ private fun TunnelTypeLabel(fullTunnel: Boolean) {
             DesktopStrings.labelSplitTunnel()
         },
         style = MaterialTheme.typography.labelSmall,
-        color = tokens.colors.onPrimaryContainer,
+        color = tokens.colors.primary,
         modifier = Modifier
-            .background(tokens.colors.primaryContainer, RoundedCornerShape(tokens.radii.full))
+            .background(tokens.colors.accentSoft, RoundedCornerShape(tokens.radii.full))
             .padding(horizontal = tokens.spacing.small, vertical = 1.dp),
     )
 }

@@ -126,7 +126,7 @@ fun AuthDialog(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.error,
+                        color = tokens.colors.danger,
                     )
                 }
             }
@@ -213,7 +213,7 @@ fun OtpScreen(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.error,
+                        color = tokens.colors.danger,
                     )
                 }
             }

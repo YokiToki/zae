@@ -114,14 +114,14 @@ fun TvFocusable(
             .clip(shape)
             .background(
                 if (focused) {
-                    tokens.colors.primaryContainer.copy(alpha = 0.35f)
+                    tokens.colors.accentSoft.copy(alpha = 0.35f)
                 } else {
                     Color.Transparent
                 },
             )
             .border(
                 width = if (focused) 3.dp else 1.dp,
-                color = if (focused) tokens.colors.primary else tokens.colors.outline,
+                color = if (focused) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             ),
     ) {

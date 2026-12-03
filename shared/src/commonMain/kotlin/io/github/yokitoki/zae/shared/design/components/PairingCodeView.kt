@@ -42,7 +42,7 @@ fun PairingCodeView(
         modifier = modifier
             .fillMaxWidth()
             .background(tokens.colors.surface, shape)
-            .border(1.dp, tokens.colors.outline, shape)
+            .border(1.dp, tokens.colors.border, shape)
             .padding(tokens.spacing.extraLarge),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
@@ -50,7 +50,7 @@ fun PairingCodeView(
         Text(
             text = hint.orEmpty(),
             style = MaterialTheme.typography.bodyMedium,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
             textAlign = TextAlign.Center,
         )
 

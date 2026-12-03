@@ -65,7 +65,7 @@ fun PairingScreen(
             Text(
                 text = status,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         }
 
@@ -98,7 +98,7 @@ fun PairingScreen(
             Text(
                 text = stringResource(Res.string.pairing_empty),
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         } else {
             LazyColumn(
@@ -119,7 +119,7 @@ fun PairingScreen(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
 

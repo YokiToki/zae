@@ -78,7 +78,7 @@ fun StatusRow(
                     text = "${formatBytes(stats.bytesIn, units)} ↓   " +
                         "${formatBytes(stats.bytesOut, units)} ↑",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.onSurfaceVariant,
+                    color = tokens.colors.muted,
                 )
             }
         }

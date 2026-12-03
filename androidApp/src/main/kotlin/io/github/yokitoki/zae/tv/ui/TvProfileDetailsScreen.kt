@@ -109,7 +109,7 @@ fun TvProfileDetailsScreen(
         Text(
             text = stringResource(R.string.tv_diag_title),
             style = MaterialTheme.typography.titleLarge,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
 
         DetailRow(
@@ -139,7 +139,7 @@ fun TvProfileDetailsScreen(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
 
@@ -188,7 +188,7 @@ fun TvProfileDetailsScreen(
         Text(
             text = stringResource(R.string.tv_hint_back_nested),
             style = MaterialTheme.typography.bodyMedium,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
     }
 }
@@ -208,7 +208,7 @@ private fun DetailRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
         Text(
             text = value,

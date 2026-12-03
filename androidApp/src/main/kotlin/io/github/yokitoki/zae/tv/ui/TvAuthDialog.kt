@@ -123,7 +123,7 @@ fun TvAuthDialog(
                 Text(
                     text = stringResource(R.string.tv_keyboard_hint),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.onSurfaceVariant,
+                    color = tokens.colors.muted,
                 )
 
                 TextButton(
@@ -137,7 +137,7 @@ fun TvAuthDialog(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.error,
+                        color = tokens.colors.danger,
                     )
                 }
             }
@@ -222,7 +222,7 @@ fun TvOtpDialog(
                 Text(
                     text = stringResource(R.string.tv_keyboard_hint),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.onSurfaceVariant,
+                    color = tokens.colors.muted,
                 )
 
                 TextButton(
@@ -236,7 +236,7 @@ fun TvOtpDialog(
                     Text(
                         text = errorMessage,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.error,
+                        color = tokens.colors.danger,
                     )
                 }
             }

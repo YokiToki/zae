@@ -21,11 +21,10 @@ import io.github.yokitoki.zae.shared.design.desktopZaeTokens
  *   одновременно видны профили и список туннелей;
  * - шрифты чуть меньше: в плотных списках крупный текст съедает высоту.
  *
- * @param dark тёмная тема.
  * @return токены плотной раскладки macOS.
  */
-fun desktopCompactTokens(dark: Boolean = false): ZaeTokens {
-    val base = desktopZaeTokens(dark)
+fun desktopCompactTokens(): ZaeTokens {
+    val base = desktopZaeTokens()
     return base.copy(
         typography = ZaeTypography(
             displayLarge = 30.sp,
@@ -47,8 +46,8 @@ fun desktopCompactTokens(dark: Boolean = false): ZaeTokens {
             huge = 24.dp,
         ),
         radii = ZaeRadii(
-            small = 4.dp,
-            medium = 8.dp,
+            small = 8.dp,
+            medium = 12.dp,
             large = 12.dp,
             full = 999.dp,
         ),

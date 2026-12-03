@@ -50,7 +50,7 @@ fun DiscoveredDeviceRow(
             .background(tokens.colors.surface, shape)
             .border(
                 width = if (focused) 3.dp else 1.dp,
-                color = if (focused) tokens.colors.primary else tokens.colors.outline,
+                color = if (focused) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused }
@@ -77,7 +77,7 @@ fun DiscoveredDeviceRow(
             Text(
                 text = "${device.host}:${device.port}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         }
     }

@@ -1,7 +1,10 @@
 package io.github.yokitoki.zae.shared.design.components
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -161,6 +164,18 @@ class SharedComponentsPreviewTest {
     }
 
     @Test
+    fun `баннер приложения рисуется`() = runComposeUiTest {
+        setContent {
+            ZaeTheme(tokens = desktopZaeTokens()) {
+                ZaeBanner(modifier = Modifier.size(160.dp, 90.dp))
+            }
+        }
+
+        // Баннер не содержит текста: проверяем, что отрисовка не упала.
+        onNodeWithText("").assertDoesNotExist()
+    }
+
+    @Test
     fun `форматирование трафика читаемо`() {
         val units = TrafficUnits(bytes = "Б", kilobytes = "КБ", megabytes = "МБ", gigabytes = "ГБ")
         assertEquals("0 Б", formatBytes(0, units))
@@ -176,7 +191,7 @@ class SharedComponentsPreviewTest {
 
         assertEquals(tokens.colors.primary, connectButtonRingColor(TunnelState.IDLE, tokens))
         assertEquals(tokens.colors.success, connectButtonRingColor(TunnelState.CONNECTED, tokens))
-        assertEquals(tokens.colors.error, connectButtonRingColor(TunnelState.ERROR, tokens))
+        assertEquals(tokens.colors.danger, connectButtonRingColor(TunnelState.ERROR, tokens))
         assertEquals(tokens.colors.warning, connectButtonRingColor(TunnelState.CONNECTING, tokens))
     }
 

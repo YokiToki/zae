@@ -14,6 +14,12 @@ import androidx.compose.ui.unit.sp
  * и радиусов. Оба приложения (Android TV и macOS) используют одни и те же
  * токены, поэтому интерфейс выглядит одинаково на обеих платформах.
  *
+ * Цвета описаны по роли в интерфейсе, а не по терминологии Material:
+ * фон окна, фон поверхности, фон элемента управления, фон при наведении,
+ * граница поверхности, граница элемента управления, основной текст,
+ * приглушённый текст, акцент, мягкий акцент, опасное действие. Так каждая
+ * роль выражается одним токеном, и её нельзя спутать с другой.
+ *
  * Значения не зависят от платформы, кроме размеров интерактивных
  * элементов: на TV элемент должен быть крупным, на macOS — компактным.
  * Разница вынесена в [ZaeTokens.touchTargetSize] и задаётся платформой.
@@ -28,27 +34,48 @@ data class ZaeTokens(
 )
 
 /**
- * Цвета темы.
+ * Цвета оформления.
+ *
+ * Тёмная палитра — единственная: она задана утверждённым прототипом,
+ * светлой версии у него нет.
  */
 @Immutable
 data class ZaeColors(
-    val primary: Color,
-    val onPrimary: Color,
-    val primaryContainer: Color,
-    val onPrimaryContainer: Color,
-    val secondary: Color,
-    val onSecondary: Color,
+    /** Подложка за окном приложения. */
+    val canvas: Color,
+    /** Фон окна и экранов. */
     val background: Color,
-    val onBackground: Color,
+    /** Фон поверхностей: списков, панелей, диалогов. */
     val surface: Color,
+    /** Фон элементов управления: кнопок, переключателей, полей. */
+    val control: Color,
+    /** Фон элемента управления под указателем. */
+    val hover: Color,
+    /** Граница поверхности. */
+    val border: Color,
+    /** Граница элемента управления — различима на фоне поверхности. */
+    val controlBorder: Color,
+    /** Основной текст. */
+    val onBackground: Color,
+    /** Текст на поверхности. */
     val onSurface: Color,
-    val surfaceVariant: Color,
-    val onSurfaceVariant: Color,
-    val outline: Color,
-    val error: Color,
-    val onError: Color,
+    /** Приглушённый текст: подписи состояния, пояснения, версия. */
+    val muted: Color,
+    /** Акцент: основные действия и активное состояние. */
+    val primary: Color,
+    /** Текст и значки на акценте. */
+    val onPrimary: Color,
+    /** Мягкий акцент: фон выбранного и активного элемента. */
+    val accentSoft: Color,
+    /** Опасное действие: удаление, разрыв соединения. */
+    val danger: Color,
+    /** Текст на опасном действии. */
+    val onDanger: Color,
+    /** Подтверждённое состояние. */
     val success: Color,
+    /** Предупреждение. */
     val warning: Color,
+    /** Отключённое состояние. */
     val disconnected: Color,
 )
 
@@ -86,12 +113,15 @@ data class ZaeSpacing(
 
 /**
  * Радиусы скругления.
+ *
+ * Два значения по прототипу: 8 dp для элементов управления и 12 dp для
+ * поверхностей.
  */
 @Immutable
 data class ZaeRadii(
     val small: Dp = 8.dp,
-    val medium: Dp = 16.dp,
-    val large: Dp = 24.dp,
+    val medium: Dp = 12.dp,
+    val large: Dp = 12.dp,
     val full: Dp = 999.dp,
 )
 
@@ -101,6 +131,8 @@ data class ZaeRadii(
  * @property touchTargetSize минимальный размер интерактивного элемента:
  *   на TV это крупная цель, на macOS — привычная.
  * @property connectButtonSize диаметр круглой кнопки соединения.
+ * @property profileCardWidth ширина карточки профиля.
+ * @property statusRowHeight высота строки состояния.
  */
 @Immutable
 data class ZaeSizes(
@@ -111,55 +143,34 @@ data class ZaeSizes(
 )
 
 /**
- * Светлая тема.
- */
-val LightZaeColors = ZaeColors(
-    primary = Color(0xFF2E6BE6),
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFDCE5FF),
-    onPrimaryContainer = Color(0xFF00174B),
-    secondary = Color(0xFF4A5C92),
-    onSecondary = Color(0xFFFFFFFF),
-    background = Color(0xFFF7F8FC),
-    onBackground = Color(0xFF16181F),
-    surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF16181F),
-    surfaceVariant = Color(0xFFE4E6EF),
-    onSurfaceVariant = Color(0xFF464955),
-    outline = Color(0xFFC3C6D2),
-    error = Color(0xFFBA1A1A),
-    onError = Color(0xFFFFFFFF),
-    success = Color(0xFF1E7A45),
-    warning = Color(0xFF9A6300),
-    disconnected = Color(0xFF6B7280),
-)
-
-/**
- * Тёмная тема.
+ * Тёмная палитра — единственная схема оформления ZAE.
  */
 val DarkZaeColors = ZaeColors(
-    primary = Color(0xFFAFC6FF),
-    onPrimary = Color(0xFF002C71),
-    primaryContainer = Color(0xFF164391),
-    onPrimaryContainer = Color(0xFFDCE5FF),
-    secondary = Color(0xFFB3C5F8),
-    onSecondary = Color(0xFF1D2E5D),
+    canvas = Color(0xFF0C0E12),
     background = Color(0xFF111318),
-    onBackground = Color(0xFFE4E2E9),
-    surface = Color(0xFF1A1C22),
-    onSurface = Color(0xFFE4E2E9),
-    surfaceVariant = Color(0xFF454751),
-    onSurfaceVariant = Color(0xFFC6C5D0),
-    outline = Color(0xFF8F9099),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
+    surface = Color(0xFF191C24),
+    control = Color(0xFF252933),
+    hover = Color(0xFF303541),
+    border = Color(0xFF2A2E38),
+    controlBorder = Color(0xFF414654),
+    onBackground = Color(0xFFF2F5FC),
+    onSurface = Color(0xFFF2F5FC),
+    muted = Color(0xFFA4ACBD),
+    primary = Color(0xFFAFC6FF),
+    onPrimary = Color(0xFF111318),
+    accentSoft = Color(0xFF252F46),
+    danger = Color(0xFFFFC0C6),
+    onDanger = Color(0xFF111318),
     success = Color(0xFF7DDA9B),
     warning = Color(0xFFFFC46B),
-    disconnected = Color(0xFF9AA0AC),
+    disconnected = Color(0xFFA4ACBD),
 )
 
 /**
  * Типографика по умолчанию.
+ *
+ * Заголовки и названия профилей набираются Manrope, основной текст —
+ * системным шрифтом платформы.
  */
 val DefaultZaeTypography = ZaeTypography(
     displayLarge = 57.sp,
@@ -175,8 +186,8 @@ val DefaultZaeTypography = ZaeTypography(
 /**
  * Токены для настольной платформы.
  */
-fun desktopZaeTokens(dark: Boolean = false): ZaeTokens = ZaeTokens(
-    colors = if (dark) DarkZaeColors else LightZaeColors,
+fun desktopZaeTokens(): ZaeTokens = ZaeTokens(
+    colors = DarkZaeColors,
     typography = DefaultZaeTypography,
     spacing = ZaeSpacing(),
     radii = ZaeRadii(),
@@ -194,8 +205,8 @@ fun desktopZaeTokens(dark: Boolean = false): ZaeTokens = ZaeTokens(
  * Элементы крупнее: на телевизоре нет курсора мыши, попадать пальцем или
  * пультом нужно в крупную цель.
  */
-fun tvZaeTokens(dark: Boolean = false): ZaeTokens = ZaeTokens(
-    colors = if (dark) DarkZaeColors else LightZaeColors,
+fun tvZaeTokens(): ZaeTokens = ZaeTokens(
+    colors = DarkZaeColors,
     typography = DefaultZaeTypography,
     spacing = ZaeSpacing(),
     radii = ZaeRadii(),

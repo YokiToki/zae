@@ -96,7 +96,7 @@ fun DesktopPairingScreen(
         Text(
             text = stringResource(Res.string.pairing_searching),
             style = MaterialTheme.typography.bodyMedium,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
 
         PairingScreen(

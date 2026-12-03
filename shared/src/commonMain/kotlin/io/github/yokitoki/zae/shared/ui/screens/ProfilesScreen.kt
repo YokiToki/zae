@@ -105,7 +105,7 @@ fun ProfilesScreen(
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
 
@@ -141,7 +141,7 @@ fun EmptyProfiles(
         Text(
             text = hint,
             style = MaterialTheme.typography.bodyMedium,
-            color = tokens.colors.onSurfaceVariant,
+            color = tokens.colors.muted,
         )
     }
 }

@@ -65,7 +65,7 @@ fun ConnectionScreen(
                 text = message,
                 modifier = Modifier.padding(horizontal = tokens.spacing.large),
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
     }

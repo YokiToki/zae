@@ -61,7 +61,7 @@ fun ProfileCard(
             .background(tokens.colors.surface, shape)
             .border(
                 width = if (highlighted) 3.dp else 1.dp,
-                color = if (highlighted) tokens.colors.primary else tokens.colors.outline,
+                color = if (highlighted) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused }
@@ -91,7 +91,7 @@ fun ProfileCard(
                 text = profile.metadata.remotes.firstOrNull()?.let { "${it.host}:${it.port}" }
                     ?: "Адрес не указан",
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -120,12 +120,12 @@ fun TunnelTypeBadge(
     Text(
         text = label,
         modifier = modifier
-            .background(tokens.colors.primaryContainer, shape)
+            .background(tokens.colors.accentSoft, shape)
             .padding(
                 horizontal = tokens.spacing.medium,
                 vertical = tokens.spacing.extraSmall,
             ),
         style = MaterialTheme.typography.labelSmall,
-        color = tokens.colors.onPrimaryContainer,
+        color = tokens.colors.primary,
     )
 }

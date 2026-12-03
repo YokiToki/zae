@@ -203,7 +203,7 @@ fun TvRootScreen(
             Text(
                 text = stringResource(R.string.tv_profiles_title),
                 style = MaterialTheme.typography.titleLarge,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
 
             if (profilesState.isEmpty) {
@@ -215,7 +215,7 @@ fun TvRootScreen(
                 Text(
                     text = stringResource(R.string.tv_profiles_empty_hint),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.onSurfaceVariant,
+                    color = tokens.colors.muted,
                 )
             } else {
                 profilesState.orderedProfiles.forEach { profile ->
@@ -251,7 +251,7 @@ fun TvRootScreen(
             Text(
                 text = stringResource(R.string.tv_hint_dpad),
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         }
 
@@ -289,7 +289,7 @@ fun TvRootScreen(
                     text = "↓ ${formatBytes(session.stats.bytesIn, units)}   " +
                         "↑ ${formatBytes(session.stats.bytesOut, units)}",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.onSurfaceVariant,
+                    color = tokens.colors.muted,
                 )
             }
 
@@ -298,7 +298,7 @@ fun TvRootScreen(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.error,
+                    color = tokens.colors.danger,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -307,7 +307,7 @@ fun TvRootScreen(
                 Text(
                     text = revokeReason,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = tokens.colors.error,
+                    color = tokens.colors.danger,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -315,7 +315,7 @@ fun TvRootScreen(
             Text(
                 text = stringResource(R.string.tv_hint_back_root),
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
         }
     }
@@ -401,7 +401,7 @@ private fun TvProfileItem(
             Text(
                 text = typeLabel,
                 style = MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.onSurfaceVariant,
+                color = tokens.colors.muted,
             )
             if (isSelected) {
                 Text(

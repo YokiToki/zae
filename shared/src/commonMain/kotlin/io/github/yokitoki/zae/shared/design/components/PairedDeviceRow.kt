@@ -55,7 +55,7 @@ fun PairedDeviceRow(
             .background(tokens.colors.surface, shape)
             .border(
                 width = if (focused) 3.dp else 1.dp,
-                color = if (focused) tokens.colors.primary else tokens.colors.outline,
+                color = if (focused) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused }
@@ -79,7 +79,7 @@ fun PairedDeviceRow(
                     stringResource(Res.string.pairing_status_paired)
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (device.isRevoked) tokens.colors.warning else tokens.colors.onSurfaceVariant,
+                color = if (device.isRevoked) tokens.colors.warning else tokens.colors.muted,
             )
         }
 
@@ -102,7 +102,7 @@ fun PairedDeviceRow(
                         .clickable(onClick = action)
                         .padding(tokens.spacing.small),
                     style = MaterialTheme.typography.labelLarge,
-                    color = tokens.colors.error,
+                    color = tokens.colors.danger,
                 )
             }
         }

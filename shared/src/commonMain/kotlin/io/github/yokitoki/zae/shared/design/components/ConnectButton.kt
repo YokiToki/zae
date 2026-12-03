@@ -163,7 +163,7 @@ fun ConnectButton(
             val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
 
             drawArc(
-                color = trackColor(colors.outline),
+                color = trackColor(colors.border),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -341,7 +341,7 @@ internal fun connectButtonRingColor(
 ): Color =
     when (state) {
         TunnelState.CONNECTED -> tokens.colors.success
-        TunnelState.ERROR -> tokens.colors.error
+        TunnelState.ERROR -> tokens.colors.danger
         TunnelState.CONNECTING,
         TunnelState.AUTHENTICATING,
         TunnelState.DISCONNECTING,

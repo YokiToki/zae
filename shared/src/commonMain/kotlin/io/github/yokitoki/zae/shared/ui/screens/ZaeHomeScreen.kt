@@ -93,7 +93,7 @@ fun ZaeHomeScreen(
                     Text(
                         text = stringResource(Res.string.state_connecting),
                         style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                        color = tokens.colors.onSurfaceVariant,
+                        color = tokens.colors.muted,
                     )
                 }
             }
@@ -103,7 +103,7 @@ fun ZaeHomeScreen(
             Text(
                 text = message,
                 style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
-                color = tokens.colors.error,
+                color = tokens.colors.danger,
             )
         }
     }
