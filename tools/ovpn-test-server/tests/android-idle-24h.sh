@@ -79,25 +79,64 @@ device_alive() {
     "$ADB" shell true >/dev/null 2>&1
 }
 
+# Ждёт до заданного момента по настенным часам.
+#
+# `sleep` считает время по монотонным часам, которые на macOS останавливаются
+# во системного сна. Если машина уснула, `sleep 300` растянется на часы, и
+# прогон замрёт, хотя туннель всё это время не работал. Поэтому ожидание
+# считается по настенным часам: после пробуждения цикл сразу продолжает
+# отсчёт с текущего момента.
+wait_until() {
+    local target="$1"
+    while [ "$(date +%s)" -lt "$target" ]; do
+        local remaining=$(( target - $(date +%s) ))
+        if [ "$remaining" -gt 15 ]; then
+            sleep 15
+        else
+            sleep 1
+        fi
+    done
+}
+
 # Ждёт возврата устройства, но не дольше заданного времени.
 #
 # Возвращает 0, если устройство снова доступно.
 wait_for_device() {
-    local waited=0
     local limit="${1:-900}"
-    while [ "$waited" -lt "$limit" ]; do
+    local deadline=$(( $(date +%s) + limit ))
+    while [ "$(date +%s)" -lt "$deadline" ]; do
         if device_alive; then
             return 0
         fi
-        echo "Устройство недоступно, ожидание возврата (${waited}/${limit} с)"
-        sleep 30
-        waited=$(( waited + 30 ))
+        echo "Устройство недоступно, ожидание возврата (до $(date -r "$deadline" '+%H:%M:%S'))"
+        wait_until $(( $(date +%s) + 30 ))
     done
     return 1
 }
 
 echo "=== Idle-прогон: ${MINUTES} минут, интервал проверки ${INTERVAL} с ==="
 echo "Начало: $(date '+%Y-%m-%d %H:%M:%S')"
+
+# Машина не должна засыпать.
+#
+# Сон хоста останавливает и эмулятор, и туннель, а вместе с ним
+# останавливается счётчик времени в самом прогоне: интервал ожидания
+# растягивается на часы, а туннель успевает несколько раз отвалиться по
+# не связанной с ним причине. Результат такого прогона ничего не
+# говорит о приложении.
+#
+# `caffeinate -s` запрещает системный сон только при питании от сети, а
+# ноутбук в этой среде работает от батареи: без розетки сон закрытой
+# крышкой всё равно происходит. Поэтому прогон измеряет и такие остановки
+# и не считает их временем работы туннеля.
+if command -v caffeinate >/dev/null 2>&1; then
+    caffeinate -dimsu -w $$ &
+    CAFFEINATE_PID=$!
+    trap 'kill "$CAFFEINATE_PID" 2>/dev/null || true' EXIT
+    echo "Простой машины заблокирован (caffeinate)"
+else
+    echo "ВНИМАНИЕ: caffeinate не найден — во время прогона машина может уснуть"
+fi
 
 broadcast "$ACTION" --es configBase64 "$CONFIG_BASE64" --es user zae --es pass zae-test
 sleep 15
@@ -114,10 +153,12 @@ SAMPLE=0
 FAILED=0
 RECONNECTS=0
 DEVICE_LOSSES=0
+SUSPENDS=0
 PREV_COUNTERS=""
+LAST_SAMPLE_AT=$(date +%s)
 
 while [ "$(date +%s)" -lt "$DEADLINE" ]; do
-    sleep "$INTERVAL"
+    wait_until $(( $(date +%s) + INTERVAL ))
 
     if ! device_alive; then
         # Устройство пропало: это не отказ туннеля. Ждём возврата эмулятора
@@ -133,6 +174,20 @@ while [ "$(date +%s)" -lt "$DEADLINE" ]; do
         PREV_COUNTERS=""
         continue
     fi
+
+    # Пауза длиннее интервала означает, что машина засыпала: во сне
+    # эмулятор и туннель не работают, и такой отрезок ничего не говорит
+    # о приложении. Простой не входит в замер: срок прогона продлевается
+    # на время остановки, иначе 24 часа наберутся меньше чем за сутки.
+    NOW_AT=$(date +%s)
+    ELAPSED_S=$(( NOW_AT - LAST_SAMPLE_AT ))
+    if [ "$ELAPSED_S" -gt $(( INTERVAL * 2 )) ]; then
+        SUSPENDS=$(( SUSPENDS + 1 ))
+        IDLE_S=$(( ELAPSED_S - INTERVAL ))
+        DEADLINE=$(( DEADLINE + IDLE_S ))
+        echo "ВНИМАНИЕ: машина была неактивна ${ELAPSED_S} с (сон или остановка эмулятора), срок прогона продлён на ${IDLE_S} с"
+    fi
+    LAST_SAMPLE_AT="$NOW_AT"
 
     CURRENT_INTERFACE="$(tunnel_interface)"
     if [ -z "$CURRENT_INTERFACE" ]; then
@@ -183,8 +238,9 @@ echo "--- итог ---"
 echo "Отсчётов: ${SAMPLE}"
 echo "Переподключений: ${RECONNECTS}"
 echo "Потерь устройства: ${DEVICE_LOSSES}"
+echo "Остановок машины: ${SUSPENDS}"
 if [ "$FAILED" -eq 0 ]; then
-    echo "Idle-прогон завершён без разрывов: туннель оставался активным всё время"
+    echo "Idle-прогон завершён: туннель оставался активным всё измеренное время"
 else
     echo "Idle-прогон прерван из-за ошибки"
 fi
