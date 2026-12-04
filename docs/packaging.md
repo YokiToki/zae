@@ -134,6 +134,9 @@ compose.desktop {
             packageVersion = zaeSemver
             description = "ZAE — OpenVPN client"
             vendor = "YokiToki"
+            macOS {
+                iconFile.set(file("icons/zae.icns"))
+            }
         }
     }
 }
@@ -142,6 +145,20 @@ compose.desktop {
 Значение `zaeSemver` берётся из свойства `zae.version` в
 `gradle.properties` — это единственный источник версии, поэтому в
 build-файле она не дублируется.
+
+Иконка приложения — `desktopApp/icons/zae.icns`. Без неё Compose
+подставляет стандартный знак, и в Dock и Finder пользователь видит не
+логотип ZAE. Файл собирается из исходного вектора
+`docs/branding/zae-banner.svg` скриптом:
+
+```bash
+bash tools/make-app-icon.sh
+```
+
+Скрипту нужны `rsvg-convert` (рендеринг SVG) и `iconutil` (сборка `.icns`,
+только macOS). Готовый файл лежит в репозитории, поэтому машина сборки не
+обязана иметь средства рисования; пересобирать иконку нужно только после
+правки вектора.
 
 Команды:
 
@@ -381,6 +398,9 @@ sha256sum -c SHA256SUMS        # Linux
   настроена (сейчас `signingConfigs` в `androidApp/build.gradle.kts` нет,
   сборка неподписанная);
 * `./gradlew :desktopApp:packageDmg` — DMG собран;
+* иконка приложения в собранном пакете совпадает с
+  `desktopApp/icons/zae.icns` (в Dock и Finder показывается знак ZAE, а не
+  стандартный знак Compose);
 * `ctest --test-dir native/build/macos-arm64 --output-on-failure` и
   `./native/build/macos-arm64/core/zae_smoke_test` — все проверки пройдены;
 * E2E-набор на реальном OpenVPN-сервере — пройден;

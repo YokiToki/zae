@@ -73,6 +73,13 @@ compose.desktop {
                 // Минимальная версия системы: по умолчанию Compose ставит
                 // 10.13, а приложению нужен macOS 13.0.
                 minimumSystemVersion = "13.0"
+
+                // Иконка приложения: знак ZAE на подложке фирменного цвета.
+                // Без неё в Dock и Finder показывается стандартный знак
+                // Compose. Файл собирается из исходного вектора скриптом
+                // `tools/make-app-icon.sh` и лежит в репозитории, чтобы
+                // сборка не зависела от наличия средств рисования.
+                iconFile.set(file("icons/zae.icns"))
             }
             description = "ZAE — OpenVPN client"
             vendor = "YokiToki"
