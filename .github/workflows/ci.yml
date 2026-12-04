@@ -64,6 +64,12 @@ jobs:
       - name: Проверка согласованности версии ядра
         run: bash tools/check-core-version.sh
 
+      # Патчи ZAE к ядру должны быть самодостаточными: собранное из
+      # опубликованного архива ядро обязано совпадать с тем, что попадает
+      # в бинарник.
+      - name: Проверка самодостаточности патчей к ядру
+        run: bash tools/check-core-patches.sh
+
   gradle:
     name: Gradle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
