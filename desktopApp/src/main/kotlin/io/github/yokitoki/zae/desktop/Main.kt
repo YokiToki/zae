@@ -22,6 +22,8 @@ import androidx.compose.ui.window.rememberWindowState
 import io.github.yokitoki.zae.desktop.tray.TrayLabels
 import io.github.yokitoki.zae.desktop.tray.ZaeTrayController
 import io.github.yokitoki.zae.desktop.ui.DesktopAppController
+import io.github.yokitoki.zae.desktop.ui.DesktopCommandLineImport
+import io.github.yokitoki.zae.desktop.ui.DesktopDataDirectory
 import io.github.yokitoki.zae.desktop.ui.DesktopFilePicker
 import io.github.yokitoki.zae.desktop.ui.DesktopPairingDialog
 import io.github.yokitoki.zae.desktop.ui.DesktopSettingsScreen
@@ -73,7 +75,7 @@ import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_error
  * - явный выход (меню в menu bar или кнопка в окне) сначала отключает
  *   туннели в безопасном порядке и только потом завершает процесс.
  */
-fun main() {
+fun main(args: Array<String>) {
     // Прозрачный заголовок окна настраивается до создания окна AWT:
     // иначе менеджер окон macOS уже успел применить обычный заголовок.
     applyMacTransparentTitleBar()
@@ -81,7 +83,10 @@ fun main() {
     application {
     val scope = remember { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     val root = remember {
-        File(System.getProperty("user.home"), ".zae").also { it.mkdirs() }
+        DesktopDataDirectory.resolve(
+            env = System.getenv(),
+            userHome = System.getProperty("user.home") ?: ".",
+        )
     }
 
     val container = remember {
@@ -98,6 +103,16 @@ fun main() {
             scope = scope,
             discovery = DefaultDeviceDiscovery(JmDnsDiscoveryTransport()),
         )
+    }
+
+    // Файл конфигурации, заданный аргументом командной строки,
+    // импортируется при запуске: так работает открытие `.ovpn` из
+    // файлового менеджера.
+    val importFromArgs = remember { DesktopCommandLineImport.parse(args) }
+    LaunchedEffect(importFromArgs) {
+        if (importFromArgs != null) {
+            controller.importProfileFromDisk(importFromArgs)
+        }
     }
 
     val windowStore = remember { WindowStateStore(File(root, "window.properties")) }

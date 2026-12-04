@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | `:shared:desktopTest` | 429 | 0 |
 | `:shared:testAndroidHostTest` | 333 | 0 |
-| `:desktopApp:test` | 42 | 0 |
+| `:desktopApp:test` | 52 | 0 |
 | `:androidApp:testDebugUnitTest` | 6 | 0 |
 
 ### 2.2 Нативные тесты (CTest)

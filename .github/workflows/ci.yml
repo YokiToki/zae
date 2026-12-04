@@ -218,6 +218,103 @@ jobs:
           echo "Приложение запущено, ошибок в журнале нет"
           kill "$APP_PID" 2>/dev/null || true
 
+      # Приложение должно принимать файл конфигурации: это путь, которым
+      # пользователь открывает `.ovpn` из файлового менеджера, и он же
+      # проверяет, что упакованное приложение импортирует профиль, а не
+      # только запускается.
+      - name: Проверка импорта профиля собранным приложением
+        run: |
+          set -euo pipefail
+          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
+          DATA_DIR="${RUNNER_TEMP}/zae-data"
+          PROFILE="${RUNNER_TEMP}/ci-profile.ovpn"
+          LOG="${RUNNER_TEMP}/zae-import.log"
+
+          rm -rf "$DATA_DIR"
+          mkdir -p "$DATA_DIR"
+
+          cat > "$PROFILE" <<'PROFILE_EOF'
+          client
+          dev tun
+          proto udp
+          remote 127.0.0.1 1194
+          nobind
+          PROFILE_EOF
+
+          # Каталог данных задаётся явно: `user.home` на macOS берётся из
+          # учётной записи пользователя и переменной `HOME` не подчиняется.
+          ZAE_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/ZAE" --import "$PROFILE" > "$LOG" 2>&1 &
+          APP_PID=$!
+          sleep 25
+
+          if ! kill -0 "$APP_PID" 2>/dev/null; then
+            echo "Приложение завершилось сразу после запуска. Журнал:"
+            cat "$LOG"
+            exit 1
+          fi
+
+          if grep -qE 'NoClassDefFoundError|Error was captured in composition' "$LOG"; then
+            echo "Приложение запустилось с ошибками. Журнал:"
+            cat "$LOG"
+            exit 1
+          fi
+
+          kill "$APP_PID" 2>/dev/null || true
+          sleep 2
+
+          DB="$DATA_DIR/zae.db"
+          test -f "$DB" || { echo "База профилей не создана: $DB"; exit 1; }
+
+          COUNT=$(sqlite3 "$DB" 'select count(*) from profile_metadata;' || echo 0)
+          echo "Профилей в базе: $COUNT"
+          test "$COUNT" -ge 1 || {
+            echo "Импортированный профиль не появился в списке"
+            exit 1
+          }
+
+          # Файл конфигурации должен лежать рядом с базой: метаданные без
+          # файла означают, что импорт оторвался от хранилища.
+          test -f "$DATA_DIR/profiles/ci-profile.ovpn" || {
+            echo "Файл импортированной конфигурации не найден"
+            exit 1
+          }
+
+      # Конфигурация с запрещённой директивой приниматься не должна:
+      # профиль не создаётся, и пользователь видит причину отказа.
+      - name: Проверка отказа импорта недопустимой конфигурации
+        run: |
+          set -euo pipefail
+          APP=desktopApp/build/compose/binaries/main/app/ZAE.app
+          DATA_DIR="${RUNNER_TEMP}/zae-data-bad"
+          PROFILE="${RUNNER_TEMP}/ci-bad-profile.ovpn"
+          LOG="${RUNNER_TEMP}/zae-import-bad.log"
+
+          rm -rf "$DATA_DIR"
+          mkdir -p "$DATA_DIR"
+
+          cat > "$PROFILE" <<'PROFILE_EOF'
+          client
+          dev tun
+          script-security 2
+          up /tmp/evil.sh
+          PROFILE_EOF
+
+          ZAE_DATA_DIR="$DATA_DIR" "$APP/Contents/MacOS/ZAE" --import "$PROFILE" > "$LOG" 2>&1 &
+          APP_PID=$!
+          sleep 25
+          kill "$APP_PID" 2>/dev/null || true
+          sleep 2
+
+          DB="$DATA_DIR/zae.db"
+          test -f "$DB" || { echo "База профилей не создана: $DB"; exit 1; }
+
+          COUNT=$(sqlite3 "$DB" 'select count(*) from profile_metadata;')
+          echo "Профилей в базе: $COUNT"
+          test "$COUNT" = "0" || {
+            echo "Недопустимая конфигурация принята: профиль создан"
+            exit 1
+          }
+
       - name: Публикация DMG
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

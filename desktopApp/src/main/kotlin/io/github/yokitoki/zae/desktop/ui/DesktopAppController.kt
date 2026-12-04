@@ -222,16 +222,6 @@ class DesktopAppController(
     }
 
     /**
-     * Включает или выключает IPv6 для профиля.
-     *
-     * Настройка хранится в метаданных профиля и применяется при
-     * следующем подключении. В полном туннеле IPv6 остаётся
-     * заблокированным: там он всё равно ушёл бы мимо туннеля.
-     *
-     * @param profileId идентификатор профиля.
-     * @param allowed разрешить ли IPv6.
-     */
-    /**
      * Импортирует конфигурацию с диска.
      *
      * Файл читается вне UI-потока, а содержимое передаётся общему
@@ -277,6 +267,16 @@ class DesktopAppController(
         container.profilesHolder.deleteProfile(profileId)
     }
 
+    /**
+     * Включает или выключает IPv6 для профиля.
+     *
+     * Настройка хранится в метаданных профиля и применяется при
+     * следующем подключении. В полном туннеле IPv6 остаётся
+     * заблокированным: там он всё равно ушёл бы мимо туннеля.
+     *
+     * @param profileId идентификатор профиля.
+     * @param allowed разрешить ли IPv6.
+     */
     fun setIpv6Allowed(profileId: ProfileId, allowed: Boolean) {
         container.profilesHolder.setIpv6Allowed(profileId, allowed)
     }
