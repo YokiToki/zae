@@ -208,10 +208,6 @@ cd native
 cmake --preset macos-arm64
 cmake --build --preset macos-arm64
 # результат: native/build/macos-arm64/helper/zae-helper
-
-# Способ B: взять готовый бинарник из релиза (файл zae-helper) и положить
-# его по тому же пути, который ожидает скрипт установки:
-#   native/build/macos-arm64/helper/zae-helper
 ```
 
 **Шаг 2 — установить его:**
@@ -220,7 +216,7 @@ cmake --build --preset macos-arm64
 # сборка + установка (скрипт сам пересоберёт нативный слой)
 sudo native/scripts/install-helper.sh
 
-# только установка, если бинарник уже собран или взят из релиза
+# только установка, если бинарник уже собран
 sudo native/scripts/install-helper.sh --no-build
 
 # разрешить работу с помощником другому пользователю
@@ -229,6 +225,19 @@ sudo native/scripts/install-helper.sh --user alice
 # показать, что будет сделано, ничего не выполняя
 native/scripts/install-helper.sh --dry-run
 ```
+
+**Установка из файлов релиза.** В релизе лежат три файла: `zae-helper`
+(бинарник), `install-helper.sh` (установщик) и
+`io.github.yokitoki.zae.plist` (шаблон launchd-описания). Положите их в
+один каталог и выполните:
+
+```bash
+cd ~/Downloads
+sudo ./install-helper.sh --no-build --helper ./zae-helper
+```
+
+Установщик сам найдёт шаблон описания рядом с собой. Сборка при этом
+не выполняется: она доступна только в дереве репозитория.
 
 Установщик:
 
@@ -258,6 +267,15 @@ sudo native/scripts/install-helper.sh --status
 `verify-helper.sh` проверяет регистрацию службы, права каталога и сокета,
 подъём службы после `kill -9`, отказ постороннему пользователю и возврат DNS
 к исходному состоянию.
+
+При установке из файлов релиза эти скрипты лежат рядом с бинарником
+помощника, поэтому команды принимают путь к ним:
+
+```bash
+cd ~/Downloads
+sudo ./verify-helper.sh
+sudo ./install-helper.sh --status
+```
 
 ### 2.5. Разрешение VPN-доступа
 

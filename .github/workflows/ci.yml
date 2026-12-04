@@ -190,6 +190,34 @@ jobs:
             exit 1
           }
 
+      # Установщик помощника публикуется в релизе отдельными файлами, а не
+      # внутри DMG, поэтому он должен работать вне дерева репозитория.
+      - name: Проверка установщика помощника вне дерева репозитория
+        run: |
+          set -euo pipefail
+          BUNDLE="$RUNNER_TEMP/zae-helper-bundle"
+          mkdir -p "$BUNDLE"
+          cp native/scripts/install-helper.sh "$BUNDLE/"
+          cp native/scripts/verify-helper.sh "$BUNDLE/"
+          cp native/helper/io.github.yokitoki.zae.plist "$BUNDLE/"
+          cp native/build/macos-arm64/helper/zae-helper "$BUNDLE/"
+
+          cd "$BUNDLE"
+          bash install-helper.sh --dry-run --no-build | tee dry-run.log
+          grep -q "Установка бинарника" dry-run.log
+          grep -q "io.github.yokitoki.zae.plist" dry-run.log
+
+          # Явный путь к бинарнику тоже принимается.
+          bash install-helper.sh --dry-run --no-build --helper ./zae-helper | tee explicit.log
+          grep -q "Установка бинарника" explicit.log
+
+          # Без бинарника установка обязана отказать, а не молча пройти.
+          if bash install-helper.sh --dry-run --no-build --helper ./нет-такого >missing.log 2>&1; then
+            echo "Установщик принял несуществующий бинарник"
+            exit 1
+          fi
+          grep -q "не найден" missing.log
+
       # Приложение должно запускаться: именно этот шаг ловит нехватку
       # модулей в runtime и другие дефекты упаковки.
       - name: Проверка запуска собранного приложения

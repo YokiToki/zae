@@ -116,8 +116,9 @@ Manrope, нарисованный кодом логотип, круглая кн
    эмуляторе Android TV и на macOS-раннере; сценарии, требующие реального
    устройства, отмечены в [`e2e-report.md`](e2e-report.md), раздел 5.
 5. **Помощник macOS публикуется отдельным файлом `zae-helper`**, а не внутри
-   DMG; его нужно установить скриптом `native/scripts/install-helper.sh`
-   (см. [`installation.md`](installation.md), раздел 2.3).
+   DMG; в состав релиза входят также установщик `install-helper.sh` и
+   шаблон `io.github.yokitoki.zae.plist`, поэтому помощник ставится прямо
+   из скачанных файлов (см. [`installation.md`](installation.md), раздел 2.3).
 6. **Подпись релизного APK** на момент подготовки документа не настроена
    (`signingConfigs` в `androidApp/build.gradle.kts` отсутствует), поэтому
    для sideload используется подписанная сборка. Актуальное состояние —
@@ -167,11 +168,15 @@ adb install -r zae-<new-version>-android.apk
 ```bash
 # 1. Отключить туннели и завершить приложение.
 
-# 2. Обновить помощник:
+# 2. Обновить помощник (из дерева репозитория):
 cd native
 cmake --preset macos-arm64 && cmake --build --preset macos-arm64
 sudo native/scripts/install-helper.sh --no-build
 sudo native/scripts/verify-helper.sh
+
+# Либо из файлов релиза (помощник, установщик и шаблон лежат рядом):
+cd ~/Downloads
+sudo ./install-helper.sh --no-build --helper ./zae-helper
 
 # 3. Заменить ZAE.app в /Applications новым приложением из нового DMG.
 ```

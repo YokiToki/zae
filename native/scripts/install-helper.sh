@@ -15,6 +15,13 @@
 #   sudo native/scripts/install-helper.sh --uninstall        # удаление
 #   sudo native/scripts/install-helper.sh --status           # состояние
 #   native/scripts/install-helper.sh --dry-run               # показать действия (без root)
+#   sudo ./install-helper.sh --helper ./zae-helper           # свой бинарник
+#
+# Скрипт работает и вне дерева репозитория: в этом случае бинарник
+# помощника и шаблон launchd-описания должны лежать рядом со скриптом
+# (файлы `zae-helper` и `io.github.yokitoki.zae.plist`), а путь к
+# бинарнику указывается явно:
+#   sudo ./install-helper.sh --helper ./zae-helper
 #
 # Установка фиксирует идентификатор пользователя, которому разрешено
 # работать с помощником. Помощник работает от root, поэтому проверка
@@ -32,7 +39,6 @@ readonly UID_PATH="${RUNTIME_DIR}/allowed-uid"
 readonly LOG_PATH="/var/log/zae-helper.log"
 readonly PF_CONF="/etc/pf.conf"
 readonly PF_ANCHOR_LINE='anchor "zae"'
-readonly TEMPLATE_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/helper/${LABEL}.plist"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly SCRIPT_DIR
@@ -44,6 +50,7 @@ ACTION="install"
 DRY_RUN=0
 ALLOWED_USER=""
 ASSUME_YES=0
+HELPER_BIN=""
 
 log() {
     printf '[zae] %s\n' "$*"
@@ -52,6 +59,53 @@ log() {
 die() {
     printf '[zae] ОШИБКА: %s\n' "$*" >&2
     exit 1
+}
+
+# Находит шаблон launchd-описания.
+#
+# В дереве репозитория шаблон лежит в native/helper, а при установке из
+# релиза — рядом со скриптом. Оба случая поддержаны, потому что релиз
+# раздаётся отдельными файлами, а не копией репозитория.
+resolve_template() {
+    local candidates=(
+        "${SCRIPT_DIR}/../helper/${LABEL}.plist"
+        "${SCRIPT_DIR}/${LABEL}.plist"
+    )
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "${candidate}" ]]; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+    die "Не найден шаблон launchd-описания (${LABEL}.plist)"
+}
+
+# Находит бинарник помощника.
+#
+# Порядок поиска: путь, заданный явно (--helper), результат сборки в дереве
+# репозитория, файл рядом со скриптом — так релиз устанавливается прямо из
+# файлов, скачанных с GitHub Releases.
+resolve_helper_bin() {
+    if [[ -n "${HELPER_BIN}" ]]; then
+        [[ -f "${HELPER_BIN}" ]] || die "Файл помощника не найден: ${HELPER_BIN}"
+        printf '%s' "${HELPER_BIN}"
+        return 0
+    fi
+
+    local candidates=(
+        "${NATIVE_DIR}/build/macos-arm64/helper/zae-helper"
+        "${SCRIPT_DIR}/zae-helper"
+    )
+    local candidate
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "${candidate}" ]]; then
+            printf '%s' "${candidate}"
+            return 0
+        fi
+    done
+
+    die "Не найден бинарник помощника. Соберите его (без --no-build) или укажите путь: --helper путь"
 }
 
 # Выводит команду и, если это не пробный запуск, выполняет её.
@@ -104,6 +158,12 @@ resolve_target_user() {
 build_helper() {
     log "Сборка привилегированного помощника..."
 
+    # Сборка возможна только в дереве репозитория: пресет и исходники ядра
+    # лежат рядом со скриптом. Установка из файлов релиза идёт с --no-build.
+    if [[ ! -f "${NATIVE_DIR}/CMakePresets.json" ]]; then
+        die "Сборка недоступна вне дерева репозитория. Укажите готовый бинарник: --helper путь"
+    fi
+
     # Сборка выполняется от имени обычного пользователя. Под root артефакты
     # в каталоге сборки достались бы root'у, и последующая сборка обычным
     # пользователем падала бы с отказом в правах. Кроме того, у brew
@@ -144,16 +204,15 @@ render_plist() {
     local target
     target="$(mktemp -t zae-plist)"
 
-    sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${TEMPLATE_PATH}" > "${target}"
+    local template
+    template="$(resolve_template)"
+    sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${template}" > "${target}"
     printf '%s' "${target}"
 }
 
 install_helper() {
-    local built="${NATIVE_DIR}/build/macos-arm64/helper/zae-helper"
-
-    if [[ ! -f "${built}" ]]; then
-        die "Не найден собранный помощник: ${built}. Запустите скрипт без --no-build."
-    fi
+    local built
+    built="$(resolve_helper_bin)"
 
     local target_user
     target_user="$(resolve_target_user)"
@@ -488,8 +547,15 @@ main() {
                 fi
                 shift 2
                 ;;
+            --helper)
+                HELPER_BIN="${2:-}"
+                if [[ -z "${HELPER_BIN}" ]]; then
+                    die "После --helper нужно указать путь к бинарнику помощника"
+                fi
+                shift 2
+                ;;
             -h|--help)
-                sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+                sed -n '2,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
                 exit 0
                 ;;
             *)

@@ -140,6 +140,21 @@ jobs:
       - name: Сборка DMG
         run: ./gradlew :desktopApp:packageDistributionForCurrentOS --stacktrace
 
+      # Установщик помощника должен работать из файлов релиза: без дерева
+      # репозитория, только рядом с бинарником и шаблоном описания.
+      - name: Проверка установщика из файлов релиза
+        run: |
+          set -euo pipefail
+          BUNDLE="$RUNNER_TEMP/zae-helper-bundle"
+          mkdir -p "$BUNDLE"
+          cp native/scripts/install-helper.sh "$BUNDLE/"
+          cp native/helper/io.github.yokitoki.zae.plist "$BUNDLE/"
+          cp native/build/macos-arm64/helper/zae-helper "$BUNDLE/"
+          cd "$BUNDLE"
+          bash install-helper.sh --dry-run --no-build | tee dry-run.log
+          grep -q "Установка бинарника" dry-run.log
+          grep -q "zae-helper" dry-run.log
+
       - name: Передача DMG и помощника в сборку релиза
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -224,6 +239,12 @@ jobs:
           if [ -n "$HELPER" ]; then
             cp "$HELPER" release/zae-helper
           fi
+
+          # Установщик помощника и шаблон launchd-описания: без них
+          # установленный из релиза помощник поставить нечем.
+          cp repo/native/scripts/install-helper.sh release/
+          cp repo/native/scripts/verify-helper.sh release/
+          cp repo/native/helper/io.github.yokitoki.zae.plist release/
 
           # Исходники ядра OpenVPN 3 Core (MPL-2.0).
           SRC=$(find staging/openvpn3-sources -name '*.tar.gz' | head -n 1 || true)

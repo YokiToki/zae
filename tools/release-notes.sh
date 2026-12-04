@@ -85,8 +85,14 @@ done
             print "> Приложение и помощник не подписаны и не нотарифицированы — macOS"
             print "> покажет предупреждение о неподтверждённом разработчике. Для туннелей"
             print "> macOS нужен привилегированный помощник `zae-helper` (файл в составе"
-            print "> релиза, не подписан); порядок установки — `docs/macos-helper.md` и"
-            print "> `native/scripts/install-helper.sh` в репозитории проекта."
+            print "> релиза, не подписан). Рядом с ним лежат установщик"
+            print "> `install-helper.sh`, проверка `verify-helper.sh` и шаблон"
+            print "> `io.github.yokitoki.zae.plist`:"
+            print ""
+            print "```bash"
+            print "cd ~/Downloads"
+            print "sudo ./install-helper.sh --no-build --helper ./zae-helper"
+            print "```"
             print ""
             inserted = 1
         }
