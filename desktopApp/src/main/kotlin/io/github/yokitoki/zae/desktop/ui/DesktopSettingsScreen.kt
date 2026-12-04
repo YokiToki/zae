@@ -21,9 +21,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.components.SettingsSwitch
+import io.github.yokitoki.zae.shared.design.components.ZaeIcons
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.resources.Res
-import io.github.yokitoki.zae.shared.resources.screen_back_action
+import io.github.yokitoki.zae.shared.resources.icon_description_back
+import io.github.yokitoki.zae.shared.resources.icon_description_hide_window
+import io.github.yokitoki.zae.shared.resources.icon_description_quit
 import io.github.yokitoki.zae.shared.resources.screen_settings_title
 import io.github.yokitoki.zae.shared.resources.setting_autostart
 import io.github.yokitoki.zae.shared.resources.setting_autostart_help
@@ -41,14 +44,22 @@ import org.jetbrains.compose.resources.stringResource
  * своё: на macOS приложение запускается вместе с системой, а не с
  * телевизора.
  *
+ * Здесь же живут действия приложения, которые не относятся к туннелю:
+ * скрыть окно и выйти. В шапке окна для них не хватает места, а на
+ * macOS они и не должны быть на виду постоянно.
+ *
  * @param controller контроллер настольного интерфейса.
  * @param onBack действие возврата к основному экрану.
+ * @param onHideWindow действие скрытия окна.
+ * @param onQuit действие выхода из приложения.
  * @param modifier модификатор макета.
  */
 @Composable
 fun DesktopSettingsScreen(
     controller: DesktopAppController,
     onBack: () -> Unit,
+    onHideWindow: () -> Unit,
+    onQuit: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val tokens = zaeTokens()
@@ -62,11 +73,24 @@ fun DesktopSettingsScreen(
             .padding(tokens.spacing.large),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
     ) {
-        Text(
-            text = stringResource(Res.string.screen_settings_title),
-            style = MaterialTheme.typography.titleLarge,
-            color = tokens.colors.onBackground,
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            DesktopIconButton(
+                icon = ZaeIcons.BACK,
+                label = stringResource(Res.string.icon_description_back),
+                onClick = onBack,
+                tint = tokens.colors.muted,
+            )
+
+            Text(
+                text = stringResource(Res.string.screen_settings_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = tokens.colors.onBackground,
+                modifier = Modifier.padding(start = tokens.spacing.small),
+            )
+        }
 
         DesktopSettingSwitch(
             label = stringResource(Res.string.setting_kill_switch),
@@ -83,14 +107,24 @@ fun DesktopSettingsScreen(
             onToggle = controller::setAutoConnect,
         )
 
-        Text(
-            text = stringResource(Res.string.screen_back_action),
-            style = MaterialTheme.typography.labelLarge,
-            color = tokens.colors.primary,
-            modifier = Modifier
-                .clickable(onClick = onBack)
-                .padding(vertical = tokens.spacing.small),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(tokens.spacing.small),
+        ) {
+            DesktopIconButton(
+                icon = ZaeIcons.HIDE_WINDOW,
+                label = stringResource(Res.string.icon_description_hide_window),
+                onClick = onHideWindow,
+                tint = tokens.colors.muted,
+            )
+
+            DesktopIconButton(
+                icon = ZaeIcons.QUIT,
+                label = stringResource(Res.string.icon_description_quit),
+                onClick = onQuit,
+                tint = tokens.colors.muted,
+            )
+        }
     }
 }
 

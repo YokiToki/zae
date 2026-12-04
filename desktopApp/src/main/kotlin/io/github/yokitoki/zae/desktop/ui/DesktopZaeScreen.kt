@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,10 +42,10 @@ import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.components.ConnectButton
 import io.github.yokitoki.zae.shared.design.components.ConnectionRow
 import io.github.yokitoki.zae.shared.design.components.Ipv6Toggle
+import io.github.yokitoki.zae.shared.design.components.ZaeIconImage
+import io.github.yokitoki.zae.shared.design.components.ZaeIcons
 import io.github.yokitoki.zae.shared.design.components.StateIndicator
 import io.github.yokitoki.zae.shared.design.components.StatusRow
-import io.github.yokitoki.zae.shared.design.components.TrafficUnits
-import io.github.yokitoki.zae.shared.design.components.formatBytes
 import io.github.yokitoki.zae.shared.design.components.trafficUnits
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.domain.Profile
@@ -64,7 +65,8 @@ import io.github.yokitoki.zae.shared.resources.import_file_not_found
 import io.github.yokitoki.zae.shared.resources.import_file_too_large
 import io.github.yokitoki.zae.shared.resources.import_file_unreadable
 import io.github.yokitoki.zae.shared.resources.import_file_wrong_extension
-import io.github.yokitoki.zae.shared.resources.import_profile_action
+import io.github.yokitoki.zae.shared.resources.icon_description_delete
+import io.github.yokitoki.zae.shared.resources.icon_description_refresh
 import io.github.yokitoki.zae.shared.resources.import_profile_drop_hint
 import io.github.yokitoki.zae.shared.resources.import_profile_failed
 import io.github.yokitoki.zae.shared.resources.import_profile_hint
@@ -82,20 +84,21 @@ import org.jetbrains.compose.resources.stringResource
  * Раскладка рассчитана на мышь и клавиатуру: компактные отступы, подсказки
  * при наведении и сочетания клавиш.
  *
+ * Панели действий с текстовыми подписями здесь нет: все действия
+ * приложения собраны в шапке окна значками, а экран показывает состояние
+ * и список профилей.
+ *
  * @param controller контроллер настольного интерфейса.
- * @param onHideWindow действие «скрыть окно».
- * @param onQuit действие «выйти».
- * @param onOpenImport действие открытия диалога выбора файла.
+ * @param onOpenTunnels переход к экрану туннелей.
+ * @param onRefresh обновление списка профилей.
  * @param onImportFile действие импорта выбранного файла: вызывается с
  *   путём к файлу, перетащенному в окно.
  */
 @Composable
 fun DesktopZaeScreen(
     controller: DesktopAppController,
-    onHideWindow: () -> Unit,
-    onQuit: () -> Unit,
-    onOpenPairing: () -> Unit,
-    onOpenImport: () -> Unit,
+    onOpenTunnels: () -> Unit,
+    onRefresh: () -> Unit,
     onImportFile: (java.io.File) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -114,7 +117,6 @@ fun DesktopZaeScreen(
     // `null` — окно подтверждения закрыто.
     var deletingProfile by remember { mutableStateOf<Profile?>(null) }
     val activeProfile = controller.activeProfile(sessions, uiState, profilesState)
-    val hasTunnel = sessions.any { it.isOccupyingSlot }
 
     // Выбор пользователя приводится в соответствие со списком сессий:
     // после отключения активным становится первый работающий туннель.
@@ -136,7 +138,8 @@ fun DesktopZaeScreen(
     )
 
     // Узкая колонка: окно на macOS узкое, поэтому разделы идут друг под
-    // другом. Экран «Туннели» сохраняется — он нужен для диагностики.
+    // другом. Список туннелей вынесен на отдельный экран — в колонке он
+    // не нужен, пока туннель один.
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -145,17 +148,6 @@ fun DesktopZaeScreen(
             .then(dropTarget),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.medium),
     ) {
-        DesktopToolbar(
-            hasTunnel = hasTunnel,
-            onToggleConnection = controller::toggleConnection,
-            onDisconnectAll = controller::disconnectAll,
-            onRefresh = controller::refreshProfiles,
-            onOpenPairing = onOpenPairing,
-            onOpenImport = onOpenImport,
-            onHideWindow = onHideWindow,
-            onQuit = onQuit,
-        )
-
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -169,6 +161,10 @@ fun DesktopZaeScreen(
                 onDelete = { activeProfile?.let { deletingProfile = it } },
             )
 
+            DesktopTunnelsLink(
+                onClick = onOpenTunnels,
+            )
+
             DesktopProfilesColumn(
                 profiles = profilesState.profiles,
                 sessions = sessions,
@@ -177,14 +173,7 @@ fun DesktopZaeScreen(
                 onConnect = controller::connect,
                 onDelete = { profile -> deletingProfile = profile },
                 onIpv6AllowedChange = controller::setIpv6Allowed,
-            )
-
-            DesktopTunnelsColumn(
-                sessions = sessions,
-                profiles = profilesState.profiles,
-                activeSessionId = activeSession?.id,
-                onSelectSession = controller::selectSession,
-                onDisconnect = controller::disconnect,
+                onRefresh = onRefresh,
             )
         }
 
@@ -286,84 +275,59 @@ private fun OvpnFileReadFailure.messageResource() = when (this) {
 }
 
 /**
- * Панель основных действий.
+ * Переход к экрану туннелей.
+ *
+ * Туннели вынесены на отдельный экран: пока туннель один, список на
+ * главном экране только занимает место, а на macOS их может быть два.
+ * Переход показан значком с подписью: это единственное место в колонке,
+ * где действие ведёт на другой экран, поэтому его стоит назвать.
+ *
+ * @param onClick переход к экрану туннелей.
  */
 @Composable
-internal fun DesktopToolbar(
-    hasTunnel: Boolean,
-    onToggleConnection: () -> Unit,
-    onDisconnectAll: () -> Unit,
-    onRefresh: () -> Unit,
-    onOpenPairing: () -> Unit,
-    onOpenImport: () -> Unit,
-    onHideWindow: () -> Unit,
-    onQuit: () -> Unit,
+internal fun DesktopTunnelsLink(
+    onClick: () -> Unit,
 ) {
     val tokens = zaeTokens()
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(tokens.colors.surface, RoundedCornerShape(tokens.radii.medium))
+            .border(1.dp, tokens.colors.border, RoundedCornerShape(tokens.radii.medium))
+            .clickable(onClick = onClick)
+            .padding(horizontal = tokens.spacing.medium, vertical = tokens.spacing.small),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(tokens.spacing.small),
     ) {
+        ZaeIconImage(
+            icon = ZaeIcons.TUNNELS,
+            modifier = Modifier.size(20.dp),
+            tint = tokens.colors.primary,
+        )
+
         Text(
-            text = DesktopStrings.appTitle(),
-            style = MaterialTheme.typography.titleLarge,
-            color = tokens.colors.primary,
-        )
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        TooltipButton(
-            text = if (hasTunnel) DesktopStrings.disconnect() else DesktopStrings.connect(),
-            tooltip = if (hasTunnel) {
-                DesktopStrings.tooltipDisconnect()
-            } else {
-                DesktopStrings.tooltipConnect()
-            },
-            onClick = onToggleConnection,
-        )
-
-        TooltipButton(
-            text = DesktopStrings.disconnectAll(),
-            tooltip = DesktopStrings.tooltipDisconnectAll(),
-            onClick = onDisconnectAll,
-        )
-
-        TooltipButton(
-            text = stringResource(Res.string.import_profile_action),
-            tooltip = stringResource(Res.string.import_profile_hint),
-            onClick = onOpenImport,
-        )
-
-        TooltipButton(
-            text = DesktopStrings.refresh(),
-            tooltip = DesktopStrings.tooltipRefresh(),
-            onClick = onRefresh,
-        )
-
-        TooltipButton(
-            text = stringResource(Res.string.pairing_open_action),
-            tooltip = stringResource(Res.string.pairing_title),
-            onClick = onOpenPairing,
-        )
-
-        TooltipButton(
-            text = DesktopStrings.hideWindow(),
-            tooltip = DesktopStrings.tooltipHideWindow(),
-            onClick = onHideWindow,
-        )
-
-        TooltipButton(
-            text = DesktopStrings.quit(),
-            tooltip = DesktopStrings.tooltipQuit(),
-            onClick = onQuit,
+            text = DesktopStrings.sectionTunnels(),
+            style = MaterialTheme.typography.titleMedium,
+            color = tokens.colors.onSurface,
         )
     }
 }
 
 /**
  * Список профилей: из них запускаются новые туннели.
+ *
+ * Заголовок списка несёт кнопку обновления: профили добавляются импортом
+ * с диска, и список нужно обновлять, чтобы новый профиль появился сразу.
+ *
+ * @param profiles профили.
+ * @param sessions сессии туннелей.
+ * @param selectedProfileId выбранный профиль.
+ * @param onSelectProfile выбор профиля.
+ * @param onConnect подключение профиля.
+ * @param onDelete удаление профиля.
+ * @param onIpv6AllowedChange переключение IPv6 для раздельного туннеля.
+ * @param onRefresh обновление списка профилей.
  */
 @Composable
 internal fun DesktopProfilesColumn(
@@ -374,6 +338,7 @@ internal fun DesktopProfilesColumn(
     onConnect: (Profile) -> Unit,
     onDelete: (Profile) -> Unit,
     onIpv6AllowedChange: (ProfileId, Boolean) -> Unit,
+    onRefresh: () -> Unit,
 ) {
     val tokens = zaeTokens()
 
@@ -381,7 +346,21 @@ internal fun DesktopProfilesColumn(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
     ) {
-        SectionTitle(DesktopStrings.sectionProfiles())
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SectionTitle(DesktopStrings.sectionProfiles())
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            DesktopIconButton(
+                icon = ZaeIcons.REFRESH,
+                label = stringResource(Res.string.icon_description_refresh),
+                onClick = onRefresh,
+                tint = tokens.colors.muted,
+            )
+        }
 
         if (profiles.isEmpty()) {
             EmptyHint(DesktopStrings.emptyProfiles())
@@ -475,119 +454,11 @@ private fun ProfileRow(
 
         // Удаление конфигурации требует подтверждения: профиль нельзя
         // восстановить, а по нему может идти подключение.
-        Text(
-            text = "✕",
-            style = MaterialTheme.typography.labelLarge,
-            color = tokens.colors.muted,
-            modifier = Modifier
-                .clickable(onClick = onDelete)
-                .padding(tokens.spacing.extraSmall),
-        )
-    }
-}
-
-/**
- * Список работающих туннелей.
- *
- * Список показывает все сессии: полный туннель и раздельные работают
- * одновременно, а пользователь переключает активный туннель щелчком.
- */
-@Composable
-private fun DesktopTunnelsColumn(
-    sessions: List<TunnelSession>,
-    profiles: List<Profile>,
-    activeSessionId: SessionId?,
-    onSelectSession: (SessionId?) -> Unit,
-    onDisconnect: (SessionId) -> Unit,
-) {
-    val tokens = zaeTokens()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(tokens.spacing.small),
-    ) {
-        SectionTitle(DesktopStrings.sectionTunnels())
-
-        if (sessions.isEmpty()) {
-            EmptyHint(DesktopStrings.emptyTunnels())
-        }
-
-        sessions.forEach { session ->
-            val profileName = profiles.firstOrNull { it.id == session.profileId }?.name
-                ?: session.profileId.value
-            TunnelRow(
-                session = session,
-                profileName = profileName,
-                active = session.id == activeSessionId,
-                onSelect = { onSelectSession(session.id) },
-                onDisconnect = { onDisconnect(session.id) },
-            )
-        }
-    }
-}
-
-/**
- * Строка туннеля: имя профиля, состояние и трафик.
- */
-@Composable
-private fun TunnelRow(
-    session: TunnelSession,
-    profileName: String,
-    active: Boolean,
-    onSelect: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    val tokens = zaeTokens()
-    val shape = RoundedCornerShape(tokens.radii.medium)
-    val units = trafficUnits()
-
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(tokens.colors.surface, shape)
-            .border(
-                width = if (active) 2.dp else 1.dp,
-                color = if (active) tokens.colors.primary else tokens.colors.border,
-                shape = shape,
-            )
-            .clickable(onClick = onSelect)
-            .padding(horizontal = tokens.spacing.medium, vertical = tokens.spacing.small),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.small),
-    ) {
-        StateIndicator(state = session.state)
-
-        Column(modifier = Modifier.weight(1f)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.extraSmall),
-            ) {
-                Text(
-                    text = profileName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = tokens.colors.onSurface,
-                    maxLines = 1,
-                )
-                if (active) {
-                    Text(
-                        text = DesktopStrings.labelActive(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = tokens.colors.primary,
-                    )
-                }
-            }
-            Text(
-                text = DesktopStrings.stateLabel(session.state) + " · " + trafficLabel(session, units),
-                style = MaterialTheme.typography.labelSmall,
-                color = tokens.colors.muted,
-                maxLines = 1,
-            )
-        }
-
-        TooltipButton(
-            text = DesktopStrings.disconnect(),
-            tooltip = DesktopStrings.tooltipDisconnectSession(),
-            onClick = onDisconnect,
+        DesktopIconButton(
+            icon = ZaeIcons.DELETE,
+            label = stringResource(Res.string.icon_description_delete),
+            onClick = onDelete,
+            tint = tokens.colors.muted,
         )
     }
 }
@@ -680,7 +551,7 @@ private fun DetailLine(label: String, value: String) {
  * Заголовок раздела.
  */
 @Composable
-private fun SectionTitle(text: String) {
+internal fun SectionTitle(text: String) {
     val tokens = zaeTokens()
     Text(
         text = text,
@@ -693,7 +564,7 @@ private fun SectionTitle(text: String) {
  * Подсказка пустого списка.
  */
 @Composable
-private fun EmptyHint(text: String) {
+internal fun EmptyHint(text: String) {
     val tokens = zaeTokens()
     Text(
         text = text,
@@ -755,18 +626,4 @@ private fun TooltipButton(
             )
         }
     }
-}
-
-/**
- * Текст счётчиков трафика сессии.
- */
-@Composable
-private fun trafficLabel(
-    session: TunnelSession,
-    units: TrafficUnits,
-): String = if (session.stats.bytesIn == 0L && session.stats.bytesOut == 0L) {
-    DesktopStrings.labelNoTraffic()
-} else {
-    "${formatBytes(session.stats.bytesIn, units)} ↓ " +
-        "${formatBytes(session.stats.bytesOut, units)} ↑"
 }

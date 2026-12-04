@@ -137,4 +137,18 @@
     <string name="import_file_wrong_extension">Only .ovpn files can be imported</string>
     <string name="import_file_too_large">The configuration file is too large</string>
     <string name="import_file_unreadable">The file could not be read</string>
+    <!-- Icon descriptions -->
+    <string name="icon_description_import">Import profile</string>
+    <string name="icon_description_tunnels">Active tunnels</string>
+    <string name="icon_description_pairing">Pair devices</string>
+    <string name="icon_description_settings">Settings</string>
+    <string name="icon_description_back">Back</string>
+    <string name="icon_description_refresh">Refresh the profile list</string>
+    <string name="icon_description_connect">Connect</string>
+    <string name="icon_description_disconnect">Disconnect</string>
+    <string name="icon_description_disconnect_all">Disconnect all tunnels</string>
+    <string name="icon_description_configs">Configurations</string>
+    <string name="icon_description_delete">Delete the configuration</string>
+    <string name="icon_description_hide_window">Hide the window</string>
+    <string name="icon_description_quit">Quit ZAE</string>
 </resources>

@@ -34,6 +34,7 @@ class DesktopProfilesColumnTest {
                     onConnect = {},
                     onDelete = {},
                     onIpv6AllowedChange = { _, _ -> },
+                    onRefresh = {},
                 )
             }
         }

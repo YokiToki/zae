@@ -138,4 +138,18 @@
     <string name="import_file_wrong_extension">Импортировать можно только файлы .ovpn</string>
     <string name="import_file_too_large">Файл конфигурации слишком большой</string>
     <string name="import_file_unreadable">Не удалось прочитать файл</string>
+    <!-- Описания значков -->
+    <string name="icon_description_import">Импортировать профиль</string>
+    <string name="icon_description_tunnels">Активные туннели</string>
+    <string name="icon_description_pairing">Сопряжение устройств</string>
+    <string name="icon_description_settings">Настройки</string>
+    <string name="icon_description_back">Назад</string>
+    <string name="icon_description_refresh">Обновить список профилей</string>
+    <string name="icon_description_connect">Подключить</string>
+    <string name="icon_description_disconnect">Отключить</string>
+    <string name="icon_description_disconnect_all">Отключить все туннели</string>
+    <string name="icon_description_configs">Конфигурации</string>
+    <string name="icon_description_delete">Удалить конфигурацию</string>
+    <string name="icon_description_hide_window">Скрыть окно</string>
+    <string name="icon_description_quit">Выйти из ZAE</string>
 </resources>

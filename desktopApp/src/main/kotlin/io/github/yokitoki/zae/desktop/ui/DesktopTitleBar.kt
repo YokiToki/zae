@@ -1,17 +1,14 @@
 package io.github.yokitoki.zae.desktop.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,15 +17,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.ui.window.WindowScope
 import io.github.yokitoki.zae.shared.design.components.ZaeBanner
+import io.github.yokitoki.zae.shared.design.components.ZaeIcons
 import io.github.yokitoki.zae.shared.design.zaeTokens
 import io.github.yokitoki.zae.shared.resources.Res
-import io.github.yokitoki.zae.shared.resources.screen_pairing_title
-import io.github.yokitoki.zae.shared.resources.screen_settings_title
+import io.github.yokitoki.zae.shared.resources.icon_description_import
+import io.github.yokitoki.zae.shared.resources.icon_description_pairing
+import io.github.yokitoki.zae.shared.resources.icon_description_settings
+import io.github.yokitoki.zae.shared.resources.icon_description_tunnels
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -43,13 +44,22 @@ import org.jetbrains.compose.resources.stringResource
  * неё должны сами отменять перетаскивание — иначе нажатие на кнопку
  * двигало бы окно.
  *
+ * Действия показаны значками: подписи занимают больше места, чем знак,
+ * и в узком окне не помещаются. Подсказка с названием действия появляется
+ * при наведении.
+ *
  * @param onOpenSettings действие кнопки настроек.
  * @param onOpenPairing действие кнопки сопряжения.
+ * @param onOpenImport действие кнопки импорта профиля.
+ * @param onOpenTunnels действие кнопки списка туннелей.
+ * @param modifier модификатор макета.
  */
 @Composable
 fun WindowScope.DesktopTitleBar(
     onOpenSettings: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenImport: () -> Unit,
+    onOpenTunnels: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val fullscreen by rememberFullscreenState()
@@ -61,6 +71,8 @@ fun WindowScope.DesktopTitleBar(
     DesktopTitleBarContent(
         onOpenSettings = onOpenSettings,
         onOpenPairing = onOpenPairing,
+        onOpenImport = onOpenImport,
+        onOpenTunnels = onOpenTunnels,
         leadingGap = leadingGap,
         modifier = modifier,
         dragHandle = { handleModifier ->
@@ -75,8 +87,13 @@ fun WindowScope.DesktopTitleBar(
  * Вынесено отдельно от окна: перетаскивание окна доступно только внутри
  * `Window`, а проверять само содержимое заголовка нужно и без окна.
  *
+ * Баннер занимает высоту заголовка целиком: раньше он был выше строки и
+ * выпирал за неё, из-за чего шапка выглядела кривой.
+ *
  * @param onOpenSettings действие кнопки настроек.
  * @param onOpenPairing действие кнопки сопряжения.
+ * @param onOpenImport действие кнопки импорта профиля.
+ * @param onOpenTunnels действие кнопки списка туннелей.
  * @param leadingGap запас слева под системные кнопки окна.
  * @param modifier модификатор макета.
  * @param dragHandle область, перетаскивающая окно.
@@ -85,6 +102,8 @@ fun WindowScope.DesktopTitleBar(
 fun DesktopTitleBarContent(
     onOpenSettings: () -> Unit,
     onOpenPairing: () -> Unit,
+    onOpenImport: () -> Unit,
+    onOpenTunnels: () -> Unit,
     leadingGap: Dp,
     modifier: Modifier = Modifier,
     dragHandle: @Composable (Modifier) -> Unit,
@@ -95,9 +114,11 @@ fun DesktopTitleBarContent(
         modifier = modifier
             .fillMaxWidth()
             .height(TITLE_BAR_HEIGHT)
+            .testTag(TITLE_BAR_TAG)
             .background(tokens.colors.background)
-            .padding(horizontal = tokens.spacing.small),
+            .padding(horizontal = tokens.spacing.extraSmall),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(tokens.spacing.extraSmall),
     ) {
         Spacer(modifier = Modifier.width(leadingGap))
 
@@ -105,50 +126,46 @@ fun DesktopTitleBarContent(
         dragHandle(Modifier.weight(1f))
 
         ZaeBanner(
-            modifier = Modifier.size(width = 96.dp, height = 54.dp),
+            modifier = Modifier
+                .height(TITLE_BAR_HEIGHT)
+                // Ширина задана пропорцией баннера: без неё холст
+                // сжимается в ноль, и логотип пропадает совсем.
+                .aspectRatio(BANNER_ASPECT_RATIO)
+                .testTag(TITLE_BAR_BANNER_TAG),
             background = tokens.colors.background,
             accent = tokens.colors.primary,
         )
 
         dragHandle(Modifier.weight(1f))
 
-        DesktopTitleBarButton(
-            label = stringResource(Res.string.screen_pairing_title),
-            onClick = onOpenPairing,
+        DesktopIconButton(
+            icon = ZaeIcons.IMPORT,
+            label = stringResource(Res.string.icon_description_import),
+            onClick = onOpenImport,
+            tint = tokens.colors.muted,
         )
 
-        DesktopTitleBarButton(
-            label = stringResource(Res.string.screen_settings_title),
+        DesktopIconButton(
+            icon = ZaeIcons.TUNNELS,
+            label = stringResource(Res.string.icon_description_tunnels),
+            onClick = onOpenTunnels,
+            tint = tokens.colors.muted,
+        )
+
+        DesktopIconButton(
+            icon = ZaeIcons.PAIRING,
+            label = stringResource(Res.string.icon_description_pairing),
+            onClick = onOpenPairing,
+            tint = tokens.colors.muted,
+        )
+
+        DesktopIconButton(
+            icon = ZaeIcons.SETTINGS,
+            label = stringResource(Res.string.icon_description_settings),
             onClick = onOpenSettings,
+            tint = tokens.colors.muted,
         )
     }
-}
-
-/**
- * Кнопка в заголовке окна.
- *
- * Кнопка должна нажиматься, а не перетаскивать окно, поэтому нажатие
- * отменяет перетаскивание.
- *
- * @param label надпись на кнопке.
- * @param onClick действие по нажатию.
- */
-@Composable
-private fun DesktopTitleBarButton(
-    label: String,
-    onClick: () -> Unit,
-) {
-    val tokens = zaeTokens()
-
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        color = tokens.colors.muted,
-        modifier = Modifier
-            .background(tokens.colors.background)
-            .clickable(onClick = onClick)
-            .padding(horizontal = tokens.spacing.small, vertical = tokens.spacing.extraSmall),
-    )
 }
 
 /**
@@ -198,6 +215,27 @@ internal fun isFullscreen(
     windowBounds: java.awt.Rectangle,
     screenBounds: java.awt.Rectangle,
 ): Boolean = windowBounds.width >= screenBounds.width && windowBounds.height >= screenBounds.height
+
+/**
+ * Пропорция баннера: ширина к высоте.
+ *
+ * Баннер нарисован в пропорции 320×180, поэтому в шапке он занимает
+ * такую же пропорцию и не искажается.
+ */
+private const val BANNER_ASPECT_RATIO = 320f / 180f
+
+/**
+ * Метка баннера в шапке.
+ *
+ * Метка нужна проверке: баннер обязан занимать высоту заголовка целиком,
+ * иначе шапка выглядит кривой.
+ */
+internal const val TITLE_BAR_BANNER_TAG = "zae-title-bar-banner"
+
+/**
+ * Метка строки заголовка.
+ */
+internal const val TITLE_BAR_TAG = "zae-title-bar"
 
 /**
  * Высота области заголовка.

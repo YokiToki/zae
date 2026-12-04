@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -28,6 +29,7 @@ import io.github.yokitoki.zae.desktop.ui.DesktopFilePicker
 import io.github.yokitoki.zae.desktop.ui.DesktopPairingDialog
 import io.github.yokitoki.zae.desktop.ui.DesktopSettingsScreen
 import io.github.yokitoki.zae.desktop.ui.DesktopTitleBar
+import io.github.yokitoki.zae.desktop.ui.DesktopTunnelsScreen
 import io.github.yokitoki.zae.desktop.ui.DesktopShortcuts
 import io.github.yokitoki.zae.desktop.ui.DesktopZaeScreen
 import io.github.yokitoki.zae.desktop.ui.desktopCompactTokens
@@ -51,6 +53,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import java.io.File
+import kotlin.math.roundToInt
 import javax.swing.SwingUtilities
 import io.github.yokitoki.zae.desktop.resources.Res as DesktopRes
 import io.github.yokitoki.zae.desktop.resources.desktop_tray_connect
@@ -61,6 +64,50 @@ import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_connected
 import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_connecting
 import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_disconnected
 import io.github.yokitoki.zae.desktop.resources.desktop_tray_tooltip_error
+
+/**
+ * Экран приложения на macOS.
+ *
+ * Экраны переключаются из шапки окна: подключения, туннели и настройки.
+ */
+private enum class DesktopScreen {
+    /** Экран подключений: профили и состояние активного туннеля. */
+    CONNECTIONS,
+
+    /** Экран активных туннелей. */
+    TUNNELS,
+
+    /** Экран настроек. */
+    SETTINGS,
+}
+
+/**
+ * Размеры окна приложения на macOS.
+ *
+ * Значения взяты из прототипа: окно — узкая вертикальная колонка. Размер
+ * задаётся в логических единицах, потому что на Retina физический размер
+ * окна вдвое больше, и колонка получалась бы вдвое уже задуманной.
+ */
+internal object DesktopWindowDefaults {
+
+    /** Ширина окна по умолчанию, в логических единицах. */
+    const val WidthDp = 408
+
+    /** Высота окна по умолчанию, в логических единицах. */
+    const val HeightDp = 672
+
+    /**
+     * Минимальная ширина окна, в логических единицах.
+     *
+     * Узкое окно — осознанное решение: приложение живёт в трее и
+     * показывается поверх других окон, поэтому не должно занимать
+     * полэкрана.
+     */
+    const val MinWidthDp = 320
+
+    /** Минимальная высота окна, в логических единицах. */
+    const val MinHeightDp = 420
+}
 
 /**
  * Точка входа приложения на macOS (Compose Desktop).
@@ -120,17 +167,22 @@ fun main(args: Array<String>) {
     val density = LocalDensity.current
 
     // Состояние окна восстанавливается из прошлого запуска: приложение
-    // открывается там же, где его закрыли.
+    // открывается там же, где его закрыли. Размер задан в логических
+    // единицах: прототипная колонка — это 408×672 dp, а не физические
+    // пиксели, иначе на Retina окно получается вдвое уже, чем задумано.
     val windowState = rememberWindowState(
         size = with(density) {
             DpSize(
-                width = (geometry?.widthPx ?: DEFAULT_WIDTH_PX).toDp(),
-                height = (geometry?.heightPx ?: DEFAULT_HEIGHT_PX).toDp(),
+                width = (geometry?.widthDp ?: DesktopWindowDefaults.WidthDp).dp,
+                height = (geometry?.heightDp ?: DesktopWindowDefaults.HeightDp).dp,
             )
         },
         position = if (geometry?.xPx != null && geometry?.yPx != null) {
+            // Позиция сохранена в пикселях экрана, а окно задаётся в
+            // логических единицах: перевод учитывает плотность экрана,
+            // иначе на Retina окно открылось бы не там, где его закрыли.
             with(density) {
-                WindowPosition(geometry.xPx.toDp(), geometry.yPx.toDp())
+                WindowPosition(geometry.xPx.toFloat().toDp(), geometry.yPx.toFloat().toDp())
             }
         } else {
             WindowPosition(Alignment.Center)
@@ -200,10 +252,19 @@ fun main(args: Array<String>) {
         LaunchedEffect(window) {
             window.rootPane.putClientProperty("apple.awt.fullWindowContent", true)
             window.rootPane.putClientProperty("apple.awt.transparentTitleBar", true)
-            window.minimumSize = java.awt.Dimension(MIN_WINDOW_WIDTH_PX, MIN_WINDOW_HEIGHT_PX)
+            // Минимальный размер окна задаётся в пикселях экрана: AWT
+            // работает в физических единицах.
+            with(density) {
+                window.minimumSize = java.awt.Dimension(
+                    DesktopWindowDefaults.MinWidthDp.dp.roundToPx(),
+                    DesktopWindowDefaults.MinHeightDp.dp.roundToPx(),
+                )
+            }
         }
 
-        var settingsVisible by remember { mutableStateOf(false) }
+        // Экран приложения: подключения, туннели или настройки. Переходы
+        // между ними — из шапки окна.
+        var screen by remember { mutableStateOf(DesktopScreen.CONNECTIONS) }
 
         // Сопряжение открывается поверх основного экрана: перенос
         // профилей не должен прерывать управление туннелями.
@@ -223,50 +284,67 @@ fun main(args: Array<String>) {
             }
         }
 
+        val hideWindow = {
+            saveWindowGeometry(windowState, windowStore, density)
+            windowVisible.value = false
+        }
+
+        val quitApplication = {
+            scope.launch {
+                saveWindowGeometry(windowState, windowStore, density)
+                controller.disconnectAllNow()
+                SwingUtilities.invokeLater { exitApplication() }
+            }
+        }
+
+        val sessions by controller.sessions.collectAsState()
+        val profilesState by controller.profilesState.collectAsState()
+        val uiState by controller.uiState.collectAsState()
+
         ZaeTheme(tokens = remember { desktopCompactTokens() }) {
             Column(modifier = Modifier.fillMaxSize()) {
                 DesktopTitleBar(
-                    onOpenSettings = { settingsVisible = true },
+                    onOpenSettings = { screen = DesktopScreen.SETTINGS },
                     onOpenPairing = { pairingVisible = true },
+                    onOpenImport = { openImportDialog() },
+                    onOpenTunnels = { screen = DesktopScreen.TUNNELS },
                 )
 
-                if (settingsVisible) {
-                    DesktopSettingsScreen(
-                        controller = controller,
-                        onBack = { settingsVisible = false },
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .desktopShortcuts(
-                                DesktopShortcuts(
-                                    onToggleConnection = { controller.toggleConnection() },
-                                    onDisconnectAll = { controller.disconnectAll() },
-                                    onHideWindow = {
-                                        saveWindowGeometry(windowState, windowStore, density)
-                                        windowVisible.value = false
-                                    },
-                                    onImportProfile = { openImportDialog() },
-                                ),
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .desktopShortcuts(
+                            DesktopShortcuts(
+                                onToggleConnection = { controller.toggleConnection() },
+                                onDisconnectAll = { controller.disconnectAll() },
+                                onHideWindow = { hideWindow() },
+                                onImportProfile = { openImportDialog() },
                             ),
-                    ) {
-                        DesktopZaeScreen(
+                        ),
+                ) {
+                    when (screen) {
+                        DesktopScreen.CONNECTIONS -> DesktopZaeScreen(
                             controller = controller,
-                            onHideWindow = {
-                                saveWindowGeometry(windowState, windowStore, density)
-                                windowVisible.value = false
-                            },
-                            onQuit = {
-                                scope.launch {
-                                    saveWindowGeometry(windowState, windowStore, density)
-                                    controller.disconnectAllNow()
-                                    SwingUtilities.invokeLater { exitApplication() }
-                                }
-                            },
-                            onOpenPairing = { pairingVisible = true },
-                            onOpenImport = { openImportDialog() },
+                            onOpenTunnels = { screen = DesktopScreen.TUNNELS },
+                            onRefresh = { controller.refreshProfiles() },
                             onImportFile = { file -> controller.importProfileFromDisk(file) },
+                        )
+
+                        DesktopScreen.TUNNELS -> DesktopTunnelsScreen(
+                            sessions = sessions,
+                            profiles = profilesState.profiles,
+                            activeSessionId = controller.activeSession(sessions, uiState)?.id,
+                            onSelectSession = controller::selectSession,
+                            onDisconnect = controller::disconnect,
+                            onDisconnectAll = { controller.disconnectAll() },
+                            onBack = { screen = DesktopScreen.CONNECTIONS },
+                        )
+
+                        DesktopScreen.SETTINGS -> DesktopSettingsScreen(
+                            controller = controller,
+                            onBack = { screen = DesktopScreen.CONNECTIONS },
+                            onHideWindow = { hideWindow() },
+                            onQuit = { quitApplication() },
                         )
                     }
                 }
@@ -305,29 +383,6 @@ private fun applyMacTransparentTitleBar() {
     System.setProperty("apple.awt.windowTitleVisible", "false")
 }
 
-/**
- * Ширина окна по умолчанию, в пикселях.
- */
-private const val DEFAULT_WIDTH_PX = 408
-
-/**
- * Высота окна по умолчанию, в пикселях.
- */
-private const val DEFAULT_HEIGHT_PX = 672
-
-/**
- * Минимальная ширина окна, в пикселях.
- *
- * Узкое окно — это осознанное решение: приложение работает в трее и
- * показывается поверх других окон, поэтому оно не должно занимать
- * полэкрана.
- */
-private const val MIN_WINDOW_WIDTH_PX = 360
-
-/**
- * Минимальная высота окна, в пикселях.
- */
-private const val MIN_WINDOW_HEIGHT_PX = 480
 
 /**
  * Предельное время остановки туннелей при завершении процесса, в
@@ -368,8 +423,12 @@ private fun saveWindowGeometry(
     with(density) {
         store.save(
             WindowGeometry(
-                widthPx = size.width.toPx().toInt(),
-                heightPx = size.height.toPx().toInt(),
+                // Размер сохраняется в логических единицах: иначе на
+                // Retina окно при каждом запуске становилось бы вдвое
+                // шире — пиксели читались как логические единицы.
+                widthDp = size.width.value.roundToInt(),
+                heightDp = size.height.value.roundToInt(),
+                // Позиция — в пикселях экрана: она физическая.
                 xPx = absolute?.x?.toPx()?.toInt(),
                 yPx = absolute?.y?.toPx()?.toInt(),
             ),

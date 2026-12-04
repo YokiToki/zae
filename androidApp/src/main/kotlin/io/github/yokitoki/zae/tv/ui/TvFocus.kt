@@ -25,6 +25,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.yokitoki.zae.shared.design.zaeTokens
 
@@ -70,7 +71,7 @@ fun TvFocusable(
     // Увеличение при фокусе — часть явной индикации: на телевизоре
     // выбранный элемент должен отличаться от соседей и на расстоянии.
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
+        targetValue = if (focused) TvFocusDefaults.FocusedScale else 1f,
         label = "tvFocusScale",
     )
 
@@ -123,11 +124,29 @@ fun TvFocusable(
                 },
             )
             .border(
-                width = if (focused) 3.dp else 1.dp,
+                width = if (focused) TvFocusDefaults.FocusedBorderWidth else TvFocusDefaults.BorderWidth,
                 color = if (focused) tokens.colors.primary else tokens.colors.border,
                 shape = shape,
             ),
     ) {
         content(focused)
     }
+}
+
+/**
+ * Параметры показа фокуса на телевизоре.
+ *
+ * Значения вынесены отдельно, чтобы их можно было проверить: без
+ * явной рамки и увеличения выбранный элемент не отличить от соседей.
+ */
+internal object TvFocusDefaults {
+
+    /** Толщина рамки элемента в фокусе. */
+    val FocusedBorderWidth: Dp = 3.dp
+
+    /** Толщина рамки элемента вне фокуса. */
+    val BorderWidth: Dp = 1.dp
+
+    /** Увеличение элемента в фокусе. */
+    const val FocusedScale = 1.04f
 }

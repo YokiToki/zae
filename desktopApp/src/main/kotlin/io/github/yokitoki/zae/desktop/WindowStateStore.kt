@@ -6,14 +6,18 @@ import java.util.Properties
 /**
  * Геометрия окна приложения.
  *
- * @property widthPx ширина окна в пикселях.
- * @property heightPx высота окна в пикселях.
+ * Размер задан в логических единицах (dp), а позиция — в пикселях экрана:
+ * позиция должна быть физической, иначе на Retina окно открывалось бы не
+ * там, где его закрыли.
+ *
+ * @property widthDp ширина окна в логических единицах.
+ * @property heightDp высота окна в логических единицах.
  * @property xPx горизонтальная позиция окна; `null` — позиция не задана.
  * @property yPx вертикальная позиция окна; `null` — позиция не задана.
  */
 data class WindowGeometry(
-    val widthPx: Int,
-    val heightPx: Int,
+    val widthDp: Int,
+    val heightDp: Int,
     val xPx: Int?,
     val yPx: Int?,
 )
@@ -24,6 +28,10 @@ data class WindowGeometry(
  * Размер и позиция окна сохраняются между запусками: приложение открывается
  * там же, где его закрыли. Файл лежит в каталоге данных пользователя и
  * не влияет на работу приложения, если он недоступен.
+ *
+ * Ширина при загрузке ограничивается прототипной: окно приложения —
+ * узкая вертикальная колонка, и широкое окно, оставшееся от прежних
+ * версий, ломает раскладку шапки.
  *
  * @param file файл с сохранённой геометрией.
  */
@@ -41,14 +49,14 @@ class WindowStateStore(private val file: File) {
         return runCatching {
             val properties = Properties()
             file.inputStream().use { properties.load(it) }
-            val width = properties.getProperty(KEY_WIDTH)?.toIntOrNull() ?: return null
-            val height = properties.getProperty(KEY_HEIGHT)?.toIntOrNull() ?: return null
+            val width = properties.getProperty(KEY_WIDTH_DP)?.toIntOrNull() ?: return null
+            val height = properties.getProperty(KEY_HEIGHT_DP)?.toIntOrNull() ?: return null
             if (width <= 0 || height <= 0) {
                 return null
             }
             WindowGeometry(
-                widthPx = width,
-                heightPx = height,
+                widthDp = width.coerceAtMost(DesktopWindowDefaults.WidthDp),
+                heightDp = height,
                 xPx = properties.getProperty(KEY_X)?.toIntOrNull(),
                 yPx = properties.getProperty(KEY_Y)?.toIntOrNull(),
             )
@@ -64,8 +72,8 @@ class WindowStateStore(private val file: File) {
         runCatching {
             file.parentFile?.mkdirs()
             val properties = Properties()
-            properties.setProperty(KEY_WIDTH, geometry.widthPx.toString())
-            properties.setProperty(KEY_HEIGHT, geometry.heightPx.toString())
+            properties.setProperty(KEY_WIDTH_DP, geometry.widthDp.toString())
+            properties.setProperty(KEY_HEIGHT_DP, geometry.heightDp.toString())
             geometry.xPx?.let { properties.setProperty(KEY_X, it.toString()) }
             geometry.yPx?.let { properties.setProperty(KEY_Y, it.toString()) }
             file.outputStream().use { properties.store(it, "ZAE window geometry") }
@@ -74,10 +82,10 @@ class WindowStateStore(private val file: File) {
 
     private companion object {
         /** Ключ ширины окна. */
-        const val KEY_WIDTH = "window.width"
+        const val KEY_WIDTH_DP = "window.widthDp"
 
         /** Ключ высоты окна. */
-        const val KEY_HEIGHT = "window.height"
+        const val KEY_HEIGHT_DP = "window.heightDp"
 
         /** Ключ горизонтальной позиции окна. */
         const val KEY_X = "window.x"
