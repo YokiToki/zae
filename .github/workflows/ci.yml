@@ -94,7 +94,7 @@ jobs:
         run: |
           for variant in userpass static-challenge otp; do
             echo "=== ${variant} ==="
-            docker logs "zae-ovpn-test-server-${variant}" 2>&1 | tail -n 100 || true
+            docker logs "zae-ovpn-e2e-${variant}" 2>&1 | tail -n 100 || true
           done
 
   gradle:
