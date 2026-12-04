@@ -83,6 +83,24 @@ for patch in "${PATCHES[@]}"; do
     info "применён: ${name}"
 done
 
+# Патчи накладываются на рабочее дерево подмодуля при конфигурации CMake
+# (native/cmake/apply_openvpn3_patches.cmake). Здесь нужно получить то же
+# состояние: в чистой выкатке подмодуля патчей ещё нет, и сравнивать с
+# ней нечего. Применение идемпотентно — уже наложенный патч пропускается,
+# поэтому скрипт не мешает ни сборке, ни повторному запуску.
+for patch in "${PATCHES[@]}"; do
+    name=$(basename "${patch}")
+    if git -C "${SUBMODULE_DIR}" apply --reverse --check "${patch}" 2>/dev/null; then
+        info "уже применён: ${name}"
+        continue
+    fi
+    if ! git -C "${SUBMODULE_DIR}" apply --check "${patch}" 2>/dev/null; then
+        fail "патч ${name} не применим к рабочему дереву подмодуля"
+    fi
+    git -C "${SUBMODULE_DIR}" apply "${patch}"
+    info "наложен на подмодуль: ${name}"
+done
+
 # Патченная копия и рабочее дерево подмодуля должны совпадать.
 PATCHED_STAT=$(git -C "${CLEAN_DIR}" diff --stat | tail -1)
 LOCAL_STAT=$(git -C "${SUBMODULE_DIR}" diff --stat | tail -1)

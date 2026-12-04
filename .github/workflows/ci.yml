@@ -404,12 +404,15 @@ jobs:
       - name: Проверка установщика помощника вне дерева репозитория
         run: |
           set -euo pipefail
+          # Пути запоминаются до смены каталога: дальше скрипт работает
+          # в отдельном каталоге и относительные пути уже не годятся.
+          REPO="$GITHUB_WORKSPACE"
           BUNDLE="$RUNNER_TEMP/zae-helper-bundle"
           mkdir -p "$BUNDLE"
-          cp native/scripts/install-helper.sh "$BUNDLE/"
-          cp native/scripts/verify-helper.sh "$BUNDLE/"
-          cp native/helper/io.github.yokitoki.zae.plist "$BUNDLE/"
-          cp native/build/macos-x86_64/helper/zae-helper "$BUNDLE/"
+          cp "$REPO/native/scripts/install-helper.sh" "$BUNDLE/"
+          cp "$REPO/native/scripts/verify-helper.sh" "$BUNDLE/"
+          cp "$REPO/native/helper/io.github.yokitoki.zae.plist" "$BUNDLE/"
+          cp "$REPO/native/build/macos-x86_64/helper/zae-helper" "$BUNDLE/"
 
           cd "$BUNDLE"
           bash install-helper.sh --dry-run --no-build | tee dry-run.log
@@ -431,8 +434,8 @@ jobs:
 
           BARE="$RUNNER_TEMP/zae-helper-bare"
           mkdir -p "$BARE"
-          cp native/scripts/install-helper.sh "$BARE/"
-          cp native/build/macos-x86_64/helper/zae-helper "$BARE/"
+          cp "$REPO/native/scripts/install-helper.sh" "$BARE/"
+          cp "$BUNDLE/zae-helper" "$BARE/"
           if (cd "$BARE" && bash install-helper.sh --dry-run --no-build >notemplate.log 2>&1); then
             echo "Установщик поставил помощника без шаблона описания"
             exit 1
