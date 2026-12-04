@@ -11,7 +11,12 @@ ARG PYTHON3_VERSION=3.12.13-r0
 ARG BASH_VERSION=5.2.26-r0
 ARG IPROUTE2_VERSION=6.9.0-r0
 ARG IPTABLES_VERSION=1.8.10-r3
+ARG DNSMASQ_VERSION=2.90-r3
 
+# dnsmasq обязателен: сервер отдаёт клиенту адрес DNS через
+# "push dhcp-option DNS", и без резолвера по этому адресу имя не
+# разрешается — а значит, невозможно проверить, что DNS действительно
+# ходит внутри туннеля и не утекает в обход него.
 RUN apk add --no-cache \
         openvpn="${OPENVPN_VERSION}" \
         openssl="${OPENSSL_VERSION}" \
@@ -19,6 +24,7 @@ RUN apk add --no-cache \
         bash="${BASH_VERSION}" \
         iproute2="${IPROUTE2_VERSION}" \
         iptables="${IPTABLES_VERSION}" \
+        dnsmasq="${DNSMASQ_VERSION}" \
     && update-ca-certificates 2>/dev/null || true
 
 # Конфиги сервера и auth-хуки

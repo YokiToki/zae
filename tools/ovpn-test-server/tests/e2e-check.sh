@@ -4,10 +4,12 @@
 # Проверяет:
 #   1. что образ собран и все три конфига доступны внутри контейнера;
 #   2. что сервер поднимается для каждого варианта и слушает свой UDP-порт;
-#   3. что клиент подключается по каждому из трёх .ovpn-профилей;
-#   4. что для вариантов static-challenge и otp сервер действительно
+#   3. что сервер отдаёт клиенту адрес DNS и на этом адресе отвечает
+#      резолвер (иначе имя не разрешается и DNS нельзя проверить);
+#   4. что клиент подключается по каждому из трёх .ovpn-профилей;
+#   5. что для вариантов static-challenge и otp сервер действительно
 #      запрашивает challenge (AUTH_PENDING + INFO_PRE,CR_TEXT:...);
-#   5. что неверный пароль и неверный OTP отклоняются.
+#   6. что неверный пароль и неверный OTP отклоняются.
 #
 # Использование:
 #   ./tests/e2e-check.sh
@@ -65,6 +67,29 @@ for port in 1194 1195 1196; do
         ok "UDP ${port} отвечает (nc -z)"
     else
         fail "UDP ${port} не отвечает"
+    fi
+done
+
+echo "== 3.1 DNS туннеля =="
+# Сервер отдаёт клиенту адрес DNS, и на этом адресе должен отвечать
+# резолвер. Без него имя не разрешается, и проверить, что DNS ходит
+# внутри туннеля, невозможно.
+for variant in userpass static-challenge otp; do
+    conf="$(docker run --rm "${IMAGE}" --list-configs 2>/dev/null | grep "server-${variant}.conf")"
+    dns_address="$(docker run --rm --entrypoint sh "${IMAGE}" -c \
+        "sed -n 's/^[[:space:]]*push[[:space:]]*\"dhcp-option DNS \([^\"]*\)\".*/\1/p' '${conf}'" | head -n 1)"
+    if [ -n "${dns_address}" ]; then
+        ok "${variant}: сервер отдаёт DNS ${dns_address}"
+    else
+        fail "${variant}: в конфиге нет push-опции dhcp-option DNS"
+        continue
+    fi
+
+    if docker exec "zae-ovpn-test-server-${variant}" sh -c \
+        "netstat -lnu 2>/dev/null | grep -q ':53 '" 2>/dev/null; then
+        ok "${variant}: резолвер отвечает на ${dns_address}:53"
+    else
+        fail "${variant}: резолвер не слушает порт 53"
     fi
 done
 

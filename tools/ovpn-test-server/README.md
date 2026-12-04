@@ -48,6 +48,7 @@ tools/ovpn-test-server/
 │       ├── client-static-challenge.ovpn.tmpl
 │       └── client-otp.ovpn.tmpl
 ├── scripts/entrypoint.sh            точка входа образа
+│   └── start-dns.sh                 резолвер на адресе туннеля (dnsmasq)
 ├── tests/                           вспомогательное (проверка, тест-клиент)
 │   ├── crtext-client.py             клиент, умеющий отвечать на challenge (crtext)
 │   └── e2e-check.sh                 автоматическая проверка всех вариантов
@@ -73,6 +74,7 @@ docker build -t zae-ovpn-test-server tools/ovpn-test-server
 | `bash`     | 5.2.26-r0   |
 | `iproute2` | 6.9.0-r0    |
 | `iptables` | 1.8.10-r3   |
+| `dnsmasq`  | 2.90-r3     |
 
 Если alpine обновит эти версии, поправьте `ARG` в `Dockerfile` (актуальные
 версии: `docker run --rm alpine:3.20 sh -c "apk update && apk policy openvpn"`).
@@ -231,7 +233,39 @@ cd tools/ovpn-test-server
 
 ---
 
-## 7. Как реализованы варианты аутентификации
+## 7. DNS туннеля
+
+Сервер отдаёт клиенту адрес DNS через `push "dhcp-option DNS 10.8.x.1"`.
+Этот адрес принадлежит туннельному интерфейсу самого сервера, поэтому по
+нему должен отвечать резолвер. Его запускает `scripts/start-dns.sh`:
+скрипт берёт адрес из push-опции конфига, дожидается появления туннельного
+интерфейса (его создаёт `openvpn`) и поднимает `dnsmasq` на этом адресе с
+пробросом на системный резолвер контейнера.
+
+| Вариант            | Адрес DNS |
+|--------------------|-----------|
+| `userpass`         | 10.8.0.1  |
+| `static-challenge` | 10.8.1.1  |
+| `otp`              | 10.8.2.1  |
+
+Без резолвера имя не разрешается: клиент получает адрес, по которому никто
+не отвечает. Из-за этого невозможно проверить, что DNS действительно ходит
+внутри туннеля, — при отвечающем системном резолвере имя разрешилось бы в
+обход туннеля, и одно от другого не отличить.
+
+Проверка:
+
+```bash
+# резолвер слушает на адресе туннеля
+docker exec zae-ovpn-test-server-userpass netstat -lnu | grep ':53 '
+
+# в журнале контейнера
+docker logs zae-ovpn-test-server-userpass | grep 'резолвер запущен'
+```
+
+---
+
+## 8. Как реализованы варианты аутентификации
 
 OpenVPN 2.x не умеет проверять логин/пароль по файлу на стороне сервера
 (директива `auth-user-pass` — только клиентская), поэтому во всех трёх
@@ -287,7 +321,7 @@ client-crresponse        /etc/openvpn/auth/{static-challenge,otp}-verify.sh
 
 ---
 
-## 8. Типовые проблемы
+## 9. Типовые проблемы
 
 **`Failed to truncate status file: Invalid argument (errno=22)`**
 Безобидное предупреждение: `status /dev/stdout` нельзя обрезать (stdout — pipe).
@@ -317,7 +351,7 @@ client-crresponse        /etc/openvpn/auth/{static-challenge,otp}-verify.sh
 **Клиент подключается, но зависает в состоянии `AUTH_PENDING`**
 Клиент не умеет отвечать на текстовый challenge (`crtext`). Варианты:
 использовать клиент с поддержкой `crtext` (OpenVPN 2.6 с management-интерфейсом
-или OpenVPN 3 Core) либо передать ответ прямо паролем (fallback, см. раздел 7).
+или OpenVPN 3 Core) либо передать ответ прямо паролем (fallback, см. раздел 8).
 
 **`AUTH_FAILED` вместо challenge**
 Проверьте лог сервера: `docker logs zae-ovpn-test-server-<variant> | tail -50`.
@@ -339,7 +373,7 @@ client-crresponse        /etc/openvpn/auth/{static-challenge,otp}-verify.sh
 
 ---
 
-## 9. Ограничения
+## 10. Ограничения
 
 * Только IPv4 (подсети 10.8.0.0/24, 10.8.1.0/24, 10.8.2.0/24).
 * В контейнере нет NAT (`iptables` установлен, но правила не настраиваются):
