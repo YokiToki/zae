@@ -196,9 +196,9 @@ sudo native/scripts/verify-helper.sh
 |---|---|
 | `:shared:desktopTest` | 429 тестов, 0 падений |
 | `:shared:testAndroidHostTest` | 333 теста, 0 падений |
-| `:desktopApp:test` | 29 тестов, 0 падений |
+| `:desktopApp:test` | 42 теста, 0 падений |
 | `:androidApp:testDebugUnitTest` | 6 тестов, 0 падений |
-| Нативные тесты CTest | 15/15 passed |
+| Нативные тесты CTest | 16/16 passed |
 | Нативный smoke-тест (`zae_smoke_test`) | 18 проверок — разбор конфигурации, allowlist, `eval_config`, слой сессий |
 | E2E против тестового сервера (`tools/ovpn-test-server/tests/e2e-check.sh`) | 25/25 проверок |
 | Сквозной сценарий на macOS (`native/scripts/e2e-macos.sh`) | 28 проверок, 0 провалено |

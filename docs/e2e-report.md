@@ -5,7 +5,9 @@
 (Television_1080p, 1920×1080). Часть сценариев требует прав root или
 физического устройства — такие отмечены отдельно.
 
-Дата прогона: 2026-12-02.
+Дата прогона: 2026-12-02. Числа тестов в разделе 2 приведены к текущему
+состоянию репозитория на 2026-12-04; остальные разделы описывают прогон
+2026-12-02.
 
 ---
 
@@ -29,15 +31,15 @@
 
 | Набор | Тестов | Падений |
 | --- | --- | --- |
-| `:shared:desktopTest` | 181 | 0 |
-| `:shared:testAndroidHostTest` | 137 | 0 |
-| `:desktopApp:test` | 7 | 0 |
+| `:shared:desktopTest` | 429 | 0 |
+| `:shared:testAndroidHostTest` | 333 | 0 |
+| `:desktopApp:test` | 42 | 0 |
 | `:androidApp:testDebugUnitTest` | 6 | 0 |
 
 ### 2.2 Нативные тесты (CTest)
 
 Прогон: `ctest --test-dir native/build/macos-arm64 --output-on-failure` —
-**15/15 passed**.
+**16/16 passed**.
 
 | Тест | Что проверяет |
 | --- | --- |
@@ -46,6 +48,7 @@
 | `tunnel_config` | нормализация конфигурации, `ns-cert-type` → `remote-cert-tls` |
 | `network_state_reconciler` | сверка желаемого и фактического состояния сети, смена Wi-Fi |
 | `tunnel_shutdown_order` | порядок отключения (split раньше full), конфликтующий push route |
+| `network_safety` | безопасность сети: маршруты и DNS не остаются в неконсистентном состоянии |
 | `session_lifecycle` | переходы состояний сессии |
 | `ipc_version-mismatch` | несовместимая версия протокола отклоняется |
 | `ipc_oversized-frame` | превышение лимита кадра отклоняется |
