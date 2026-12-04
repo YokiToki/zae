@@ -221,6 +221,9 @@ module:shared=0.1.0+45dce52
 2. В GitHub Releases создаётся релиз с тегом `v<semver>` и прикрепляются:
    * `zae-<semver>-android.apk`;
    * `ZAE-<semver>.dmg`;
+   * `zae-helper` (привилегированный помощник macOS);
+   * `install-helper.sh`, `verify-helper.sh`,
+     `io.github.yokitoki.zae.plist` (установка и проверка помощника);
    * `openvpn3-release-3.11.8.tar.gz` (исходники ядра, MPL-2.0);
    * `LICENSE`, `NOTICE`;
    * `SHA256SUMS`.
@@ -407,6 +410,10 @@ cd <каталог с артефактами>
 shasum -a 256 \
     zae-0.1.0-android.apk \
     ZAE-0.1.0.dmg \
+    zae-helper \
+    install-helper.sh \
+    verify-helper.sh \
+    io.github.yokitoki.zae.plist \
     openvpn3-release-3.11.8.tar.gz \
     LICENSE NOTICE > SHA256SUMS
 ```
@@ -443,6 +450,11 @@ shasum -a 256 -c SHA256SUMS
 - [ ] `zipalign -c -P 16 4 <apk>` — код 0.
 - [ ] `./gradlew :desktopApp:packageDistributionForCurrentOS` — создан
       `ZAE-<semver>.dmg` и `ZAE.app` с исполняемым файлом.
+- [ ] Установщик помощника работает вне дерева репозитория:
+      `bash install-helper.sh --dry-run --no-build` в каталоге с
+      `zae-helper` и шаблоном `io.github.yokitoki.zae.plist` — пробный
+      запуск проходит; с несуществующим `--helper` — отказ с понятной
+      причиной.
 - [ ] Версия ядра в релизе — `release/3.11.8`, архив исходников собран и
       проверен (`tar -tf`), `NOTICE` содержит точную версию и ссылку на
       исходники.

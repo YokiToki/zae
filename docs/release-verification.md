@@ -257,6 +257,9 @@ Android TV (`Television_1080p`, API 31), интервал контроля 300 �
 | `zae-0.1.0-android.apk` | 22 МБ | `zipalign` проходит, `debuggable` отсутствует, нативные библиотеки для трёх ABI |
 | `ZAE-0.1.0.dmg` | 79 МБ | монтируется; `LSMinimumSystemVersion` = 13.0, ключи локальной сети на месте |
 | `zae-helper` | 3,4 МБ | `zae-helper --version` отвечает `0.1.0` |
+| `install-helper.sh` | — | пробный запуск вне дерева репозитория проходит, бинарник и шаблон находятся рядом |
+| `verify-helper.sh` | — | проверка требует root, вне дерева репозитория путей не использует |
+| `io.github.yokitoki.zae.plist` | — | шаблон launchd-описания, UID подставляется при установке |
 | `openvpn3-release-3.11.8.tar.gz` | 2,4 МБ | 917 файлов, лицензия и список наших патчей внутри |
 | `LICENSE`, `NOTICE` | 11 и 13 КБ | взяты из корня репозитория |
 | `SHA256SUMS` | — | `shasum -a 256 -c SHA256SUMS` — все файлы `OK` |
