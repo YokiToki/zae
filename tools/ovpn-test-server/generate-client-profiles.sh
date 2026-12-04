@@ -58,6 +58,11 @@ render() {
     chmod 0600 "${out}"
 }
 
+# Сдвиг портов: позволяет поднять вторую копию сервера рядом с уже
+# работающей (например, для изолированной проверки e2e). Значение 0 —
+# порты по умолчанию.
+PORT_OFFSET="${ZAE_OVPN_PORT_OFFSET:-0}"
+
 gen_profile() {
     local name="$1" port="$2"
     local tmpl="${TEMPLATES_DIR}/client-${name}.ovpn.tmpl"
@@ -66,8 +71,8 @@ gen_profile() {
         echo "Нет шаблона ${tmpl}" >&2
         exit 1
     fi
-    render "${tmpl}" "${out}" "${port}"
-    log "Создан ${out} (remote ${REMOTE}:${port})"
+    render "${tmpl}" "${out}" "$((port + PORT_OFFSET))"
+    log "Создан ${out} (remote ${REMOTE}:$((port + PORT_OFFSET)))"
 }
 
 gen_profile "userpass" 1194

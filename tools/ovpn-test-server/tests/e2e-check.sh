@@ -18,6 +18,10 @@ set -uo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BASE_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
 IMAGE="${ZAE_OVPN_IMAGE:-zae-ovpn-test-server}"
+# Свой префикс имён контейнеров и свои порты: проверка не должна трогать
+# сервер, который уже запущен для другого прогона (например, длительного).
+PREFIX="${ZAE_OVPN_PREFIX:-zae-ovpn-e2e}"
+PORT_OFFSET="${ZAE_OVPN_PORT_OFFSET:-100}"
 PASSED=0
 FAILED=0
 
@@ -44,7 +48,8 @@ done
 echo "== 2. Генерация ключей и профилей =="
 docker run --rm -v "${BASE_DIR}:/work" -w /work "${IMAGE}" generate-keys >/dev/null 2>&1 \
     && ok "ключи сгенерированы" || fail "генерация ключей не удалась"
-docker run --rm -v "${BASE_DIR}:/work" -w /work "${IMAGE}" generate-client-profiles >/dev/null 2>&1 \
+docker run --rm -e "ZAE_OVPN_PORT_OFFSET=${PORT_OFFSET}" \
+    -v "${BASE_DIR}:/work" -w /work "${IMAGE}" generate-client-profiles >/dev/null 2>&1 \
     && ok "клиентские профили сгенерированы" || fail "генерация профилей не удалась"
 for profile in client-userpass.ovpn client-static-challenge.ovpn client-otp.ovpn; do
     if [ -f "${BASE_DIR}/profiles/${profile}" ] && grep -q "<ca>" "${BASE_DIR}/profiles/${profile}"; then
@@ -56,13 +61,14 @@ done
 
 echo "== 3. Запуск серверов =="
 for variant in userpass static-challenge otp; do
-    if "${BASE_DIR}/run-server.sh" --variant "${variant}" >/dev/null 2>&1; then
+    if ZAE_OVPN_PREFIX="${PREFIX}" ZAE_OVPN_PORT_OFFSET="${PORT_OFFSET}" \
+        "${BASE_DIR}/run-server.sh" --variant "${variant}" >/dev/null 2>&1; then
         ok "сервер ${variant} запущен"
     else
         fail "сервер ${variant} не запустился"
     fi
 done
-for port in 1194 1195 1196; do
+for port in $((1194 + PORT_OFFSET)) $((1195 + PORT_OFFSET)) $((1196 + PORT_OFFSET)); do
     if nc -z -u -w 2 127.0.0.1 "${port}" >/dev/null 2>&1; then
         ok "UDP ${port} отвечает (nc -z)"
     else
@@ -85,8 +91,21 @@ for variant in userpass static-challenge otp; do
         continue
     fi
 
-    if docker exec "zae-ovpn-test-server-${variant}" sh -c \
-        "netstat -lnu 2>/dev/null | grep -q ':53 '" 2>/dev/null; then
+    # Резолвер поднимается отдельным процессом и может появиться чуть
+    # позже готовности сервера, поэтому ждём его, а не проверяем сразу.
+    resolver_ready=0
+    i=0
+    while [ "${i}" -lt 30 ]; do
+        if docker exec "${PREFIX}-${variant}" sh -c \
+            "netstat -lnu 2>/dev/null | grep -q ':53 '" 2>/dev/null; then
+            resolver_ready=1
+            break
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+
+    if [ "${resolver_ready}" -eq 1 ]; then
         ok "${variant}: резолвер отвечает на ${dns_address}:53"
     else
         fail "${variant}: резолвер не слушает порт 53"
@@ -121,7 +140,7 @@ echo "${out}" | grep "connected=True" > /dev/null && ok "otp: клиент по�
 
 echo "== 5. Проверка логов сервера =="
 for variant in static-challenge otp; do
-    if docker logs "zae-ovpn-test-server-${variant}" 2>&1 | grep "INFO_PRE,CR_TEXT:" > /dev/null; then
+    if docker logs "${PREFIX}-${variant}" 2>&1 | grep "INFO_PRE,CR_TEXT:" > /dev/null; then
         ok "${variant}: в логе сервера есть отправка challenge (INFO_PRE,CR_TEXT:...)"
     else
         fail "${variant}: в логе сервера нет отправки challenge"

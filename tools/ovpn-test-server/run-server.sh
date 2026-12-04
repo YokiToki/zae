@@ -11,11 +11,16 @@
 # Переменные окружения:
 #   ZAE_OVPN_IMAGE — имя/тег образа (по умолчанию zae-ovpn-test-server)
 #   ZAE_OVPN_REMOTE — адрес, на который пробрасывается порт (по умолчанию 127.0.0.1)
+#   ZAE_OVPN_PREFIX — префикс имён контейнеров (по умолчанию zae-ovpn-test-server).
+#     Проверка e2e-check.sh задаёт свой префикс: она не должна трогать
+#     сервер, который уже запущен для другого прогона.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 IMAGE="${ZAE_OVPN_IMAGE:-zae-ovpn-test-server}"
 REMOTE="${ZAE_OVPN_REMOTE:-127.0.0.1}"
+PREFIX="${ZAE_OVPN_PREFIX:-zae-ovpn-test-server}"
+PORT_OFFSET="${ZAE_OVPN_PORT_OFFSET:-0}"
 RUN_DIR="${SCRIPT_DIR}/.run"
 READY_TIMEOUT="${ZAE_OVPN_READY_TIMEOUT:-30}"
 
@@ -44,7 +49,7 @@ port_for_variant() {
     esac
 }
 
-container_name() { echo "zae-ovpn-test-server-$1"; }
+container_name() { echo "${PREFIX}-$1"; }
 
 log() { echo "[run-server] $*"; }
 
@@ -122,10 +127,10 @@ status_variant() {
     echo "  контейнер: $(docker inspect -f '{{.State.Status}}' "${name}")"
     echo "  порт в контейнере: $(docker exec "${name}" netstat -lun 2>/dev/null | grep -c ":${port} " || true) совпадение(ий)"
     if command -v nc >/dev/null 2>&1; then
-        if nc -z -u -w 2 "${REMOTE}" "${port}" 2>/dev/null; then
-            echo "  nc -z -u ${REMOTE} ${port}: ok (порт отвечает)"
+        if nc -z -u -w 2 "${REMOTE}" "$((port + PORT_OFFSET))" 2>/dev/null; then
+            echo "  nc -z -u ${REMOTE} $((port + PORT_OFFSET)): ok (порт отвечает)"
         else
-            echo "  nc -z -u ${REMOTE} ${port}: недоступно"
+            echo "  nc -z -u ${REMOTE} $((port + PORT_OFFSET)): недоступно"
         fi
     fi
     if [ -f "${RUN_DIR}/${variant}.log" ]; then
@@ -166,27 +171,33 @@ case "${ACTION}" in
             docker rm -f "${name}" >/dev/null
         fi
 
-        log "Запуск ${name}: образ ${IMAGE}, порт ${REMOTE}:${port}/udp"
+        log "Запуск ${name}: образ ${IMAGE}, порт ${REMOTE}:$((port + PORT_OFFSET))/udp"
         container_id="$(docker run -d \
             --name "${name}" \
             --cap-add NET_ADMIN \
             --device /dev/net/tun \
-            -p "${REMOTE}:${port}:${port}/udp" \
+            -p "${REMOTE}:$((port + PORT_OFFSET)):${port}/udp" \
             -v "${SCRIPT_DIR}/keys:/etc/openvpn/keys:ro" \
             "${IMAGE}" "${VARIANT}")"
         echo "${container_id}" > "${RUN_DIR}/${variant}.pid"
 
         # Ждём готовности: сервер пишет "Initialization Sequence Completed"
+        #
+        # Лог читаем во временный файл, а не через конвейер: grep -q закрывает
+        # конвейер сразу после нахождения строки, docker logs в этот момент
+        # получает SIGPIPE, и при включённом pipefail (set -euo pipefail)
+        # успешная проверка выглядит как ошибка.
         ready=0
         i=0
         while [ "${i}" -lt "${READY_TIMEOUT}" ]; do
-            if docker logs "${name}" 2>&1 | grep -q "Initialization Sequence Completed"; then
+            docker logs "${name}" > "${RUN_DIR}/${variant}.log" 2>&1 || true
+            if grep -q "Initialization Sequence Completed" "${RUN_DIR}/${variant}.log"; then
                 ready=1
                 break
             fi
             if ! docker ps --format '{{.Names}}' | grep -qx "${name}"; then
                 log "Контейнер завершился, лог:"
-                docker logs "${name}" 2>&1 | tail -n 30
+                tail -n 30 "${RUN_DIR}/${variant}.log" || true
                 exit 1
             fi
             sleep 1
