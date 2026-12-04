@@ -70,6 +70,33 @@ jobs:
       - name: Проверка самодостаточности патчей к ядру
         run: bash tools/check-core-patches.sh
 
+  test-server:
+    name: Тестовый OpenVPN-сервер (E2E)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Прогон поднимает серверы в Docker и подключается к ним клиентом.
+      # Ему нужен доступ к /dev/net/tun, поэтому шаги выполняются от root.
+      - name: Сборка образа тестового сервера
+        run: docker build -t zae-ovpn-test-server tools/ovpn-test-server
+
+      # Проверка охватывает образ, конфиги, запуск трёх серверов, ответ
+      # резолвера на адресе туннеля, подключение клиентом по каждому
+      # профилю, запрос challenge и отказ при неверном пароле и OTP.
+      - name: Прогон E2E-проверки сервера
+        run: sudo bash tools/ovpn-test-server/tests/e2e-check.sh
+
+      # Логи серверов нужны, чтобы разобрать причину падения: в них видно
+      # push-опции, запросы challenge и состояние резолвера.
+      - name: Логи серверов
+        if: always()
+        run: |
+          for variant in userpass static-challenge otp; do
+            echo "=== ${variant} ==="
+            docker logs "zae-ovpn-test-server-${variant}" 2>&1 | tail -n 100 || true
+          done
+
   gradle:
     name: Gradle (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
