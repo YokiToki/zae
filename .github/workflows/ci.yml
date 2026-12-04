@@ -223,52 +223,6 @@ jobs:
             exit 1
           }
 
-      # Установщик помощника публикуется в релизе отдельными файлами, а не
-      # внутри DMG, поэтому он должен работать вне дерева репозитория.
-      - name: Проверка установщика помощника вне дерева репозитория
-        run: |
-          set -euo pipefail
-          BUNDLE="$RUNNER_TEMP/zae-helper-bundle"
-          mkdir -p "$BUNDLE"
-          cp native/scripts/install-helper.sh "$BUNDLE/"
-          cp native/scripts/verify-helper.sh "$BUNDLE/"
-          cp native/helper/io.github.yokitoki.zae.plist "$BUNDLE/"
-          cp native/build/macos-arm64/helper/zae-helper "$BUNDLE/"
-
-          cd "$BUNDLE"
-          bash install-helper.sh --dry-run --no-build | tee dry-run.log
-          grep -q "Установка бинарника" dry-run.log
-          grep -q "io.github.yokitoki.zae.plist" dry-run.log
-
-          # Явный путь к бинарнику тоже принимается.
-          bash install-helper.sh --dry-run --no-build --helper ./zae-helper | tee explicit.log
-          grep -q "Установка бинарника" explicit.log
-
-          # Отказ должен происходить до любых действий с системой: без
-          # бинарника, без шаблона и без пользователя установщик обязан
-          # остановиться с понятной причиной.
-          if bash install-helper.sh --dry-run --no-build --helper ./нет-такого >missing.log 2>&1; then
-            echo "Установщик принял несуществующий бинарник"
-            exit 1
-          fi
-          grep -q "не найден" missing.log
-
-          BARE="$RUNNER_TEMP/zae-helper-bare"
-          mkdir -p "$BARE"
-          cp native/scripts/install-helper.sh "$BARE/"
-          cp native/build/macos-arm64/helper/zae-helper "$BARE/"
-          if (cd "$BARE" && bash install-helper.sh --dry-run --no-build >notemplate.log 2>&1); then
-            echo "Установщик поставил помощника без шаблона описания"
-            exit 1
-          fi
-          grep -q "шаблон" "$BARE/notemplate.log"
-
-          if bash install-helper.sh --dry-run --no-build --user нет-такого >nouser.log 2>&1; then
-            echo "Установщик принял несуществующего пользователя"
-            exit 1
-          fi
-          grep -q "Пользователь не найден" nouser.log
-
       # Приложение должно запускаться: именно этот шаг ловит нехватку
       # модулей в runtime и другие дефекты упаковки.
       - name: Проверка запуска собранного приложения
@@ -441,6 +395,55 @@ jobs:
         run: |
           native/build/macos-x86_64/helper/zae-helper --version
           native/build/macos-x86_64/helper/zae-helper --allowed-directives
+
+      # Установщик помощника публикуется в релизе отдельными файлами, а не
+      # внутри пакета, поэтому он должен работать вне дерева репозитория.
+      # Проверка живёт здесь, а не в джобе сборки пакета: тот job идёт на
+      # Intel-раннере и нативный слой не собирает, поэтому бинарника
+      # помощника у него нет.
+      - name: Проверка установщика помощника вне дерева репозитория
+        run: |
+          set -euo pipefail
+          BUNDLE="$RUNNER_TEMP/zae-helper-bundle"
+          mkdir -p "$BUNDLE"
+          cp native/scripts/install-helper.sh "$BUNDLE/"
+          cp native/scripts/verify-helper.sh "$BUNDLE/"
+          cp native/helper/io.github.yokitoki.zae.plist "$BUNDLE/"
+          cp native/build/macos-x86_64/helper/zae-helper "$BUNDLE/"
+
+          cd "$BUNDLE"
+          bash install-helper.sh --dry-run --no-build | tee dry-run.log
+          grep -q "Установка бинарника" dry-run.log
+          grep -q "io.github.yokitoki.zae.plist" dry-run.log
+
+          # Явный путь к бинарнику тоже принимается.
+          bash install-helper.sh --dry-run --no-build --helper ./zae-helper | tee explicit.log
+          grep -q "Установка бинарника" explicit.log
+
+          # Отказ должен происходить до любых действий с системой: без
+          # бинарника, без шаблона и без пользователя установщик обязан
+          # остановиться с понятной причиной.
+          if bash install-helper.sh --dry-run --no-build --helper ./нет-такого >missing.log 2>&1; then
+            echo "Установщик принял несуществующий бинарник"
+            exit 1
+          fi
+          grep -q "не найден" missing.log
+
+          BARE="$RUNNER_TEMP/zae-helper-bare"
+          mkdir -p "$BARE"
+          cp native/scripts/install-helper.sh "$BARE/"
+          cp native/build/macos-x86_64/helper/zae-helper "$BARE/"
+          if (cd "$BARE" && bash install-helper.sh --dry-run --no-build >notemplate.log 2>&1); then
+            echo "Установщик поставил помощника без шаблона описания"
+            exit 1
+          fi
+          grep -q "шаблон" "$BARE/notemplate.log"
+
+          if bash install-helper.sh --dry-run --no-build --user нет-такого >nouser.log 2>&1; then
+            echo "Установщик принял несуществующего пользователя"
+            exit 1
+          fi
+          grep -q "Пользователь не найден" nouser.log
 
       # Пресет sanitizers собирает нативный слой с AddressSanitizer и
       # UndefinedBehaviorSanitizer. Он использует отдельный каталог сборки
