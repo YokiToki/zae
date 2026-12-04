@@ -211,12 +211,30 @@ jobs:
           bash install-helper.sh --dry-run --no-build --helper ./zae-helper | tee explicit.log
           grep -q "Установка бинарника" explicit.log
 
-          # Без бинарника установка обязана отказать, а не молча пройти.
+          # Отказ должен происходить до любых действий с системой: без
+          # бинарника, без шаблона и без пользователя установщик обязан
+          # остановиться с понятной причиной.
           if bash install-helper.sh --dry-run --no-build --helper ./нет-такого >missing.log 2>&1; then
             echo "Установщик принял несуществующий бинарник"
             exit 1
           fi
           grep -q "не найден" missing.log
+
+          BARE="$RUNNER_TEMP/zae-helper-bare"
+          mkdir -p "$BARE"
+          cp native/scripts/install-helper.sh "$BARE/"
+          cp native/build/macos-arm64/helper/zae-helper "$BARE/"
+          if (cd "$BARE" && bash install-helper.sh --dry-run --no-build >notemplate.log 2>&1); then
+            echo "Установщик поставил помощника без шаблона описания"
+            exit 1
+          fi
+          grep -q "шаблон" "$BARE/notemplate.log"
+
+          if bash install-helper.sh --dry-run --no-build --user нет-такого >nouser.log 2>&1; then
+            echo "Установщик принял несуществующего пользователя"
+            exit 1
+          fi
+          grep -q "Пользователь не найден" nouser.log
 
       # Приложение должно запускаться: именно этот шаг ловит нехватку
       # модулей в runtime и другие дефекты упаковки.

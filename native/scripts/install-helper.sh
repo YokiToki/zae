@@ -51,6 +51,9 @@ DRY_RUN=0
 ALLOWED_USER=""
 ASSUME_YES=0
 HELPER_BIN=""
+HELPER_SOURCE=""
+TEMPLATE_PATH=""
+TARGET_USER=""
 
 log() {
     printf '[zae] %s\n' "$*"
@@ -61,11 +64,15 @@ die() {
     exit 1
 }
 
-# Находит шаблон launchd-описания.
+# Находит шаблон launchd-описания и записывает путь в TEMPLATE_PATH.
 #
 # В дереве репозитория шаблон лежит в native/helper, а при установке из
 # релиза — рядом со скриптом. Оба случая поддержаны, потому что релиз
 # раздаётся отдельными файлами, а не копией репозитория.
+#
+# Результат возвращается кодом, а не через stdout: вызов внутри подстановки
+# команды выполнялся бы в подпроцессе, где die() прервал бы только его, и
+# вызывающий код получил бы пустой путь вместо отказа.
 resolve_template() {
     local candidates=(
         "${SCRIPT_DIR}/../helper/${LABEL}.plist"
@@ -74,22 +81,25 @@ resolve_template() {
     local candidate
     for candidate in "${candidates[@]}"; do
         if [[ -f "${candidate}" ]]; then
-            printf '%s' "${candidate}"
+            TEMPLATE_PATH="${candidate}"
             return 0
         fi
     done
-    die "Не найден шаблон launchd-описания (${LABEL}.plist)"
+    return 1
 }
 
-# Находит бинарник помощника.
+# Находит бинарник помощника и записывает путь в HELPER_SOURCE.
 #
 # Порядок поиска: путь, заданный явно (--helper), результат сборки в дереве
 # репозитория, файл рядом со скриптом — так релиз устанавливается прямо из
 # файлов, скачанных с GitHub Releases.
 resolve_helper_bin() {
     if [[ -n "${HELPER_BIN}" ]]; then
-        [[ -f "${HELPER_BIN}" ]] || die "Файл помощника не найден: ${HELPER_BIN}"
-        printf '%s' "${HELPER_BIN}"
+        if [[ ! -f "${HELPER_BIN}" ]]; then
+            printf '[zae] ОШИБКА: Файл помощника не найден: %s\n' "${HELPER_BIN}" >&2
+            return 1
+        fi
+        HELPER_SOURCE="${HELPER_BIN}"
         return 0
     fi
 
@@ -100,12 +110,13 @@ resolve_helper_bin() {
     local candidate
     for candidate in "${candidates[@]}"; do
         if [[ -f "${candidate}" ]]; then
-            printf '%s' "${candidate}"
+            HELPER_SOURCE="${candidate}"
             return 0
         fi
     done
 
-    die "Не найден бинарник помощника. Соберите его (без --no-build) или укажите путь: --helper путь"
+    printf '[zae] ОШИБКА: Не найден бинарник помощника. Соберите его (без --no-build) или укажите путь: --helper путь\n' >&2
+    return 1
 }
 
 # Выводит команду и, если это не пробный запуск, выполняет её.
@@ -137,6 +148,10 @@ require_macos() {
 # Порядок: явный --user, потом пользователь, который вызвал sudo, потом
 # владелец текущего каталога. Последний вариант нужен для установки из
 # сессии без sudo, где SUDO_USER пуст.
+#
+# Результат возвращается кодом и записывается в TARGET_USER: вызов внутри
+# подстановки команды выполнялся бы в подпроцессе, где die() прервал бы
+# только его, и вызывающий код получил бы пустое имя вместо отказа.
 resolve_target_user() {
     local candidate="${ALLOWED_USER}"
 
@@ -149,10 +164,12 @@ resolve_target_user() {
     fi
 
     if ! id "${candidate}" >/dev/null 2>&1; then
-        die "Пользователь не найден: ${candidate}"
+        printf '[zae] ОШИБКА: Пользователь не найден: %s\n' "${candidate}" >&2
+        return 1
     fi
 
-    printf '%s' "${candidate}"
+    TARGET_USER="${candidate}"
+    return 0
 }
 
 build_helper() {
@@ -204,18 +221,24 @@ render_plist() {
     local target
     target="$(mktemp -t zae-plist)"
 
-    local template
-    template="$(resolve_template)"
-    sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${template}" > "${target}"
+    sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${TEMPLATE_PATH}" > "${target}"
     printf '%s' "${target}"
 }
 
 install_helper() {
-    local built
-    built="$(resolve_helper_bin)"
+    # Пути разрешаются до начала установки: без шаблона или бинарника
+    # установка не должна делать ничего — иначе в системе останется
+    # неработающее описание службы.
+    resolve_helper_bin || exit 1
+    resolve_template || {
+        printf '[zae] ОШИБКА: Не найден шаблон launchd-описания (%s.plist)\n' "${LABEL}" >&2
+        exit 1
+    }
+    local built="${HELPER_SOURCE}"
 
     local target_user
-    target_user="$(resolve_target_user)"
+    resolve_target_user || exit 1
+    target_user="${TARGET_USER}"
     local target_uid
     target_uid="$(id -u "${target_user}")"
 
@@ -431,7 +454,8 @@ verify_installation() {
 
 uninstall_helper() {
     local target_user
-    target_user="$(resolve_target_user)"
+    resolve_target_user || exit 1
+    target_user="${TARGET_USER}"
 
     if [[ "${ASSUME_YES}" -eq 0 && "${DRY_RUN}" -eq 0 ]]; then
         printf '[zae] Удаление помощника вернёт маршруты и DNS к исходному состоянию.\n'
