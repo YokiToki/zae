@@ -59,7 +59,7 @@ fi
 info "upstream-тег: ${BASE_TAG}"
 info "патчей: ${#PATCHES[@]}"
 
-WORK_DIR=$(mktemp -d -t zae-core-patches)
+WORK_DIR=$(mktemp -d)
 cleanup() {
     rm -rf "${WORK_DIR}"
 }

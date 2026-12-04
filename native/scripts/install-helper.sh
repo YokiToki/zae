@@ -219,7 +219,7 @@ render_plist() {
     # Подготовка идёт во временный файл: иначе источник и назначение
     # при копировании совпали бы, и install отказался бы работать.
     local target
-    target="$(mktemp -t zae-plist)"
+    target="$(mktemp "${TMPDIR:-/tmp}/zae-plist.XXXXXX")"
 
     sed "s/__ZAE_ALLOWED_UID__/${uid_value}/" "${TEMPLATE_PATH}" > "${target}"
     printf '%s' "${target}"
@@ -381,7 +381,7 @@ remove_pf_anchor() {
     fi
 
     local temporary
-    temporary="$(mktemp -t zae-pfconf)"
+    temporary="$(mktemp "${TMPDIR:-/tmp}/zae-pfconf.XXXXXX")"
     grep -vxF "${PF_ANCHOR_LINE}" "${PF_CONF}" > "${temporary}" || true
     cat "${temporary}" > "${PF_CONF}"
     rm -f "${temporary}"
