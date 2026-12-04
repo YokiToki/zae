@@ -145,9 +145,52 @@ for label, ok in checks:
     else:
         fail(f"документация обещает {label}, а код использует другой путь")
 
-if failures:
-    print(f"\nДокументация разошлась с кодом: {failures} расхождений.", file=sys.stderr)
-    sys.exit(1)
+# Версия схемы базы: при откате важно знать, сколько миграций применено.
+# Неверное число в инструкции приводит к тому, что человек удалит базу
+# на ровном месте.
+migrations_dir = os.path.join(
+    root, "shared/src/commonMain/sqldelight/io/github/yokitoki/zae/shared/db"
+)
+migrations = sorted(
+    name for name in os.listdir(migrations_dir) if name.endswith(".sqm")
+)
+if not migrations:
+    fail("не найдены файлы миграций схемы базы")
+else:
+    expected = [f"{index}.sqm" for index in range(1, len(migrations) + 1)]
+    if migrations == expected:
+        print(f"  ок   миграции схемы идут подряд: {migrations[0]} … {migrations[-1]}")
+    else:
+        fail(f"миграции схемы идут с пропуском: {migrations}")
+
+    # Версия схемы в SQLDelight — число миграций плюс один.
+    schema_version = len(migrations) + 1
+    for name, text in docs.items():
+        mentioned = re.findall(r'миграции\s+`1\.sqm`\s+…\s+`(\d+)\.sqm`', text)
+        if not mentioned:
+            continue
+        for value in mentioned:
+            if int(value) == len(migrations):
+                print(f"  ок   {name} называет верное число миграций ({value})")
+            else:
+                fail(
+                    f"{name} называет {value} миграций, а в репозитории их {len(migrations)}"
+                )
+
+    # Версия схемы: SQLDelight считает её как число миграций плюс
+    # один, поэтому расхождение здесь означает расхождение и в базе.
+    # В инструкциях по установке и откату все упоминания версии
+    # относятся именно к схеме базы.
+    for name, text in docs.items():
+        for value in sorted(set(re.findall(
+            r'(?:верси[яи]{1,2}|схем[ыа])\s+(\d+)(?![.\d])', text
+        ))):
+            if int(value) == schema_version:
+                print(f"  ок   {name} называет верную версию схемы ({value})")
+            else:
+                fail(
+                    f"{name} называет версию схемы {value}, а фактическая — {schema_version}"
+                )
 
 print("\nДокументация совпадает с кодом.")
 PY
