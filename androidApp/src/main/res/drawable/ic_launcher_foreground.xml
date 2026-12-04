@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Передний слой иконки приложения: знак ZAE.
+
+    Контур взят из исходного вектора `docs/branding/zae-banner.svg` и
+    вписан в безопасную зону адаптивной иконки (108×108): маска
+    лаунчера показывает центральные 72×72, поэтому знак занимает по
+    высоте 44 единицы и остаётся видимым при любой форме маски.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.6875"
+        android:scaleY="0.6875"
+        android:translateX="-5.125"
+        android:translateY="-7.875">
+        <path
+            android:fillColor="#AFC6FF"
+            android:pathData="M89.583,58H99.583 C117.256,58 125.503,72.327 118,90 H102 C105.752,81.163 101.628,74 92.792,74 H66.792Z M82.417,122H72.417 C54.744,122 46.497,107.673 54,90 H70 C66.248,98.837 70.372,106 79.208,106 H105.208Z" />
+    </group>
+</vector>

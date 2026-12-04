@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Иконка приложения для лаунчеров без поддержки адаптивных иконок.
+
+    Знак ZAE на подложке фирменного цвета. Контур взят из исходного вектора
+    `docs/branding/zae-banner.svg`; адаптивная иконка для современных
+    лаунчеров лежит в `mipmap-anydpi-v26/ic_launcher.xml` и использует тот
+    же контур.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#111318"
+        android:pathData="M0,0h108v108h-108z" />
+    <group
+        android:scaleX="0.6875"
+        android:scaleY="0.6875"
+        android:translateX="-5.125"
+        android:translateY="-7.875">
+        <path
+            android:fillColor="#AFC6FF"
+            android:pathData="M89.583,58H99.583 C117.256,58 125.503,72.327 118,90 H102 C105.752,81.163 101.628,74 92.792,74 H66.792Z M82.417,122H72.417 C54.744,122 46.497,107.673 54,90 H70 C66.248,98.837 70.372,106 79.208,106 H105.208Z" />
+    </group>
+</vector>

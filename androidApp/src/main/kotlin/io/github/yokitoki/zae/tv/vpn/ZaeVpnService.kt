@@ -880,7 +880,7 @@ class ZaeVpnService : VpnService() {
             .setContentText(
                 if (blocked) getString(R.string.vpn_notification_blocked) else text,
             )
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setOngoing(true)
             .build()

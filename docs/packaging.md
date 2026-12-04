@@ -68,6 +68,39 @@ Core по лицензии MPL-2.0.
 Результат: `androidApp/build/outputs/apk/{debug,release}/`
 (`androidApp-debug.apk`, `androidApp-release-unsigned.apk`).
 
+### 3.1.1. Иконка и баннер
+
+На домашнем экране Android TV приложение показывается баннером, а в
+списке приложений — иконкой. Обе они рисуются знаком ZAE на подложке
+фирменного цвета `#111318`, а сам знак — акцентным `#AFC6FF`.
+
+Файлы:
+
+| Ресурс | Путь | Назначение |
+|---|---|---|
+| Баннер | `androidApp/src/main/res/drawable/app_banner.xml` | домашний экран Android TV (320×180) |
+| Иконка | `androidApp/src/main/res/mipmap/ic_launcher.xml` | лаунчеры без адаптивных иконок |
+| Иконка (adaptive) | `androidApp/src/main/res/mipmap-anydpi-v26/ic_launcher.xml` | современные лаунчеры |
+| Передний слой | `androidApp/src/main/res/drawable/ic_launcher_foreground.xml` | знак в адаптивной иконке |
+| Подложка | `androidApp/src/main/res/values/colors.xml` | цвет `zae_icon_background` |
+
+Знак вписан в безопасную зону адаптивной иконки (центральные 72×72 при
+108×108) и занимает по высоте 44 единицы: любая маска лаунчера оставляет
+его целиком видимым.
+
+Все контуры берутся из исходного вектора `docs/branding/zae-banner.svg`.
+Чтобы правки одного знака не разошлись по пяти файлам, их согласованность
+проверяется скриптом:
+
+```bash
+bash tools/check-branding.sh
+```
+
+Скрипт сверяет контур знака и фирменные цвета в баннере, обеих иконках,
+эталонном векторе в документации и общем компоненте интерфейса, а также
+проверяет, что манифест ссылается на `@mipmap/ic_launcher`. Проверка
+выполняется в CI.
+
 ### 3.2. Требования к устройствам
 
 * `minSdk` 28 (Android 9), `targetSdk` 37, `compileSdk` 37.
